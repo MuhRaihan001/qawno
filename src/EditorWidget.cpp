@@ -184,6 +184,56 @@ void EditorWidget::jumpToLine(long line) {
   }
 }
 
+void EditorWidget::setGhostText(const QString &text) {
+  if (ghostText_ != text) {
+    ghostText_ = text;
+    viewport()->update();
+  }
+}
+
+QString EditorWidget::ghostText() const {
+  return ghostText_;
+}
+
+bool EditorWidget::hasGhostText() const {
+  return !ghostText_.isEmpty();
+}
+
+void EditorWidget::clearGhostText() {
+  setGhostText(QString());
+}
+
+void EditorWidget::paintEvent(QPaintEvent *event) {
+  QPlainTextEdit::paintEvent(event);
+
+  if (ghostText_.isEmpty()) {
+    return;
+  }
+
+  QTextCursor cursor = textCursor();
+  if (cursor.hasSelection()) {
+    return;
+  }
+
+  // Only draw inline ghost text when nothing non-whitespace follows the cursor on this line.
+  QString lineText = cursor.block().text();
+  int col = cursor.positionInBlock();
+  if (col < lineText.length() && !lineText.mid(col).trimmed().isEmpty()) {
+    return;
+  }
+
+  QRect cr = cursorRect(cursor);
+  QPainter painter(viewport());
+  QFont ghostFont = font();
+  ghostFont.setItalic(true);
+  painter.setFont(ghostFont);
+  painter.setPen(usingDarkMode ? QColor(0x6C7380) : QColor(0x909090));
+
+  int textWidth = QFontMetrics(ghostFont).horizontalAdvance(ghostText_);
+  QRect drawRect(cr.right() + 1, cr.top(), textWidth + 8, cr.height());
+  painter.drawText(drawRect, Qt::AlignLeft | Qt::AlignVCenter, ghostText_);
+}
+
 void EditorWidget::resizeEvent(QResizeEvent *event) {
   Q_UNUSED(event);
   // FIXME: This should be done somwhere inside EditorLineNumberWidget.
@@ -193,8 +243,89 @@ void EditorWidget::resizeEvent(QResizeEvent *event) {
 void EditorWidget::keyPressEvent(QKeyEvent *event) {
   QTextCursor cursor = textCursor();
   bool removePrevChar = false;
+  QString keyText = event->text();
+
+  // Auto-closing pairs: (), {}, [], "", ''
+  auto isOpeningPair = [](QChar ch, QChar &closing) -> bool {
+    switch (ch.unicode()) {
+      case '(': closing = ')'; return true;
+      case '{': closing = '}'; return true;
+      case '[': closing = ']'; return true;
+      case '"': closing = '"'; return true;
+      case '\'': closing = '\''; return true;
+      default: return false;
+    }
+  };
+  auto isClosingBracket = [](QChar ch) -> bool {
+    return ch == ')' || ch == '}' || ch == ']' || ch == '"' || ch == '\'';
+  };
+
+  if (keyText.length() == 1 && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
+    QChar typed = keyText[0];
+    QChar nextChar = document()->characterAt(cursor.position());
+    QChar prevChar = cursor.position() > 0 ? document()->characterAt(cursor.position() - 1) : QChar();
+
+    // 1. Skip-over if typing a closing char that is already right after the cursor.
+    if (!cursor.hasSelection() && isClosingBracket(typed) && nextChar == typed) {
+      // For quotes, only skip over if not escaped.
+      if ((typed != '"' && typed != '\'') || prevChar != '\\') {
+        cursor.movePosition(QTextCursor::Right);
+        setTextCursor(cursor);
+        event->accept();
+        return;
+      }
+    }
+
+    // 2. Auto-close opening brackets/quotes (or wrap selected text).
+    QChar closing;
+    if (isOpeningPair(typed, closing)) {
+      if (cursor.hasSelection()) {
+        int selStart = cursor.selectionStart();
+        int selEnd = cursor.selectionEnd();
+        QString selected = cursor.selectedText();
+        cursor.beginEditBlock();
+        cursor.insertText(QString(typed) + selected + QString(closing));
+        cursor.setPosition(selStart + 1, QTextCursor::MoveAnchor);
+        cursor.setPosition(selEnd + 1, QTextCursor::KeepAnchor);
+        cursor.endEditBlock();
+        setTextCursor(cursor);
+        event->accept();
+        return;
+      }
+
+      // Avoid auto-closing quotes right after an identifier char or escape backslash.
+      bool skipQuoteClose = (typed == '"' || typed == '\'') &&
+                            (prevChar.isLetterOrNumber() || prevChar == '_' || prevChar == '\\');
+      if (!skipQuoteClose) {
+        cursor.beginEditBlock();
+        cursor.insertText(QString(typed) + QString(closing));
+        cursor.movePosition(QTextCursor::Left);
+        cursor.endEditBlock();
+        setTextCursor(cursor);
+        event->accept();
+        return;
+      }
+    }
+  }
 
   switch (event->key()) {
+    case Qt::Key_Backspace: {
+      if (!cursor.hasSelection() && cursor.position() > 0) {
+        QChar prevChar = document()->characterAt(cursor.position() - 1);
+        QChar nextChar = document()->characterAt(cursor.position());
+        QChar expectedClose;
+        if (isOpeningPair(prevChar, expectedClose) && nextChar == expectedClose) {
+          cursor.beginEditBlock();
+          cursor.deletePreviousChar();
+          cursor.deleteChar();
+          cursor.endEditBlock();
+          setTextCursor(cursor);
+          event->accept();
+          return;
+        }
+      }
+      break;
+    }
     case Qt::Key_Tab:
       if (cursor.hasSelection()) {
         indentSelectedText(cursor);
@@ -211,6 +342,22 @@ void EditorWidget::keyPressEvent(QKeyEvent *event) {
       return;
     case Qt::Key_Enter:
     case Qt::Key_Return: {
+      // Smart Enter between `{|}`: expand into indented block with closing brace on next line.
+      if (!cursor.hasSelection() && cursor.position() > 0 &&
+          document()->characterAt(cursor.position() - 1) == '{' &&
+          document()->characterAt(cursor.position()) == '}') {
+        int baseIndents = countIndents(cursor.block().text());
+        QString innerIndent(baseIndents + 1, '\t');
+        QString outerIndent(baseIndents, '\t');
+        cursor.beginEditBlock();
+        cursor.insertText("\n" + innerIndent + "\n" + outerIndent);
+        cursor.movePosition(QTextCursor::Up);
+        cursor.movePosition(QTextCursor::EndOfLine);
+        cursor.endEditBlock();
+        setTextCursor(cursor);
+        event->accept();
+        return;
+      }
       autoIndentOnNewLineInsertion(cursor);
       removePrevChar = true;
       event->accept();

@@ -16,6 +16,7 @@
 #ifndef SYNTAXHIGHLIGHTER_H
 #define SYNTAXHIGHLIGHTER_H
 
+#include <QSet>
 #include <QSyntaxHighlighter>
 
 class SyntaxHighlighter: public QSyntaxHighlighter {
@@ -25,6 +26,9 @@ class SyntaxHighlighter: public QSyntaxHighlighter {
   struct ColorScheme {
     QColor defaultColor;
     QColor keyword;
+    QColor type;
+    QColor builtin;
+    QColor member;
     QColor cComment;
     QColor cppComment;
     QColor identifier;
@@ -50,8 +54,12 @@ class SyntaxHighlighter: public QSyntaxHighlighter {
   bool isIdentifierChar(QChar c);
   bool isHexDigit(QChar c);
   bool isKeyword(const QString &s);
+  bool isType(const QString &s);
+  bool isBuiltin(const QString &s);
 
-  QStringList keywords_;
+  QSet<QString> keywords_;
+  QSet<QString> types_;
+  QSet<QString> builtins_;
 
   ColorScheme colorScheme_;
 };

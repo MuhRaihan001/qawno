@@ -30,7 +30,10 @@
    <property name="acceptDrops">
     <bool>true</bool>
    </property>
-   <layout class="QHBoxLayout" name="horizontalLayout" stretch="0">
+   <layout class="QHBoxLayout" name="horizontalLayout" stretch="0,1">
+    <property name="spacing">
+     <number>0</number>
+    </property>
     <property name="leftMargin">
      <number>0</number>
     </property>
@@ -44,6 +47,109 @@
      <number>0</number>
     </property>
     <item>
+     <widget class="QWidget" name="activityBar">
+      <property name="minimumSize">
+       <size>
+        <width>44</width>
+        <height>0</height>
+       </size>
+      </property>
+      <property name="maximumSize">
+       <size>
+        <width>44</width>
+        <height>16777215</height>
+       </size>
+      </property>
+      <layout class="QVBoxLayout" name="activityBarLayout">
+       <property name="spacing">
+        <number>4</number>
+       </property>
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>6</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>6</number>
+       </property>
+       <item>
+        <widget class="QToolButton" name="btnActivityExplorer">
+         <property name="minimumSize">
+          <size>
+           <width>44</width>
+           <height>40</height>
+          </size>
+         </property>
+         <property name="toolTip">
+          <string>Explorer (Ctrl+Shift+E)</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+         <property name="autoRaise">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="btnActivitySearch">
+         <property name="minimumSize">
+          <size>
+           <width>44</width>
+           <height>40</height>
+          </size>
+         </property>
+         <property name="toolTip">
+          <string>Search in Project (Ctrl+Shift+F)</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+         <property name="autoRaise">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="btnActivityGit">
+         <property name="minimumSize">
+          <size>
+           <width>44</width>
+           <height>40</height>
+          </size>
+         </property>
+         <property name="toolTip">
+          <string>Source Control (Ctrl+Shift+G)</string>
+         </property>
+         <property name="checkable">
+          <bool>true</bool>
+         </property>
+         <property name="autoRaise">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <spacer name="activityBarSpacer">
+         <property name="orientation">
+          <enum>Qt::Vertical</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>40</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </widget>
+    </item>
+    <item>
      <widget class="QSplitter" name="divider">
       <property name="acceptDrops">
        <bool>true</bool>
@@ -51,6 +157,21 @@
       <property name="orientation">
        <enum>Qt::Horizontal</enum>
       </property>
+      <widget class="QStackedWidget" name="sidebarStack">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+         <horstretch>1</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <widget class="ProjectExplorerWidget" name="projectExplorer">
+        <property name="acceptDrops">
+         <bool>true</bool>
+        </property>
+       </widget>
+       <widget class="SearchPanelWidget" name="searchPanel"/>
+       <widget class="GitPanelWidget" name="gitPanel"/>
+      </widget>
       <widget class="QWidget" name="centralWidget">
        <property name="sizePolicy">
         <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
@@ -90,16 +211,110 @@
             </sizepolicy>
            </property>
           </widget>
-          <widget class="OutputWidget" name="output">
+          <widget class="QWidget" name="outputContainer">
            <property name="sizePolicy">
             <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
              <horstretch>0</horstretch>
              <verstretch>0</verstretch>
             </sizepolicy>
            </property>
-           <property name="acceptDrops">
-            <bool>false</bool>
-           </property>
+           <layout class="QVBoxLayout" name="outputLayout">
+            <property name="spacing">
+             <number>0</number>
+            </property>
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="outputHeader">
+              <layout class="QHBoxLayout" name="outputHeaderLayout">
+               <property name="spacing">
+                <number>4</number>
+               </property>
+               <property name="leftMargin">
+                <number>8</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>4</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="outputTitleLabel">
+                 <property name="text">
+                  <string>OUTPUT</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <spacer name="outputHeaderSpacer">
+                 <property name="orientation">
+                  <enum>Qt::Horizontal</enum>
+                 </property>
+                 <property name="sizeHint" stdset="0">
+                  <size>
+                   <width>40</width>
+                   <height>20</height>
+                  </size>
+                 </property>
+                </spacer>
+               </item>
+               <item>
+                <widget class="QToolButton" name="clearOutputButton">
+                 <property name="toolTip">
+                  <string>Clear Output</string>
+                 </property>
+                 <property name="text">
+                  <string>Clear</string>
+                 </property>
+                 <property name="autoRaise">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QToolButton" name="closeOutputButton">
+                 <property name="toolTip">
+                  <string>Close Output Panel (Ctrl+J)</string>
+                 </property>
+                 <property name="text">
+                  <string>×</string>
+                 </property>
+                 <property name="autoRaise">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="OutputWidget" name="output">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Preferred" vsizetype="Expanding">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="acceptDrops">
+               <bool>false</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
           </widget>
          </widget>
         </item>
@@ -138,6 +353,8 @@
     <addaction name="actionNewInc"/>
     <addaction name="actionNewBlank"/>
     <addaction name="actionOpen"/>
+    <addaction name="actionOpenFolder"/>
+    <addaction name="actionCloseFolder"/>
     <addaction name="actionClose"/>
     <addaction name="separator"/>
     <addaction name="actionSave"/>
@@ -159,6 +376,7 @@
     <addaction name="separator"/>
     <addaction name="actionFind"/>
     <addaction name="actionFindNext"/>
+    <addaction name="actionSearchProject"/>
     <addaction name="separator"/>
     <addaction name="actionGoToLine"/>
     <addaction name="actionDupsel"/>
@@ -191,6 +409,9 @@
     <addaction name="menuFont"/>
     <addaction name="actionDarkMode"/>
     <addaction name="actionMRU"/>
+    <addaction name="actionToggleExplorer"/>
+    <addaction name="actionToggleGit"/>
+    <addaction name="actionToggleOutput"/>
     <addaction name="separator"/>
     <addaction name="actionCompiler"/>
     <addaction name="actionServer"/>
@@ -255,6 +476,28 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+O</string>
+   </property>
+  </action>
+  <action name="actionOpenFolder">
+   <property name="text">
+    <string>Open &amp;Folder...</string>
+   </property>
+   <property name="toolTip">
+    <string>Open a project folder in the Explorer sidebar</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+O</string>
+   </property>
+  </action>
+  <action name="actionCloseFolder">
+   <property name="enabled">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>Close Folder</string>
+   </property>
+   <property name="toolTip">
+    <string>Close the currently opened project folder</string>
    </property>
   </action>
   <action name="actionSave">
@@ -529,6 +772,56 @@
     <string>Using ctrl+tab switches to the most recently used (MRU) tab, not in order.</string>
    </property>
   </action>
+  <action name="actionToggleExplorer">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Project Explorer</string>
+   </property>
+   <property name="toolTip">
+    <string>Show or hide the Project Explorer sidebar</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+B</string>
+   </property>
+  </action>
+  <action name="actionToggleOutput">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Output Panel</string>
+   </property>
+   <property name="toolTip">
+    <string>Show or hide the compiler Output panel</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+J</string>
+   </property>
+  </action>
+  <action name="actionSearchProject">
+   <property name="text">
+    <string>Find in Project...</string>
+   </property>
+   <property name="toolTip">
+    <string>Search across all files in the opened project folder</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+F</string>
+   </property>
+  </action>
+  <action name="actionToggleGit">
+   <property name="text">
+    <string>Source Control (Git)</string>
+   </property>
+   <property name="toolTip">
+    <string>Open the Git Source Control sidebar</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+G</string>
+   </property>
+  </action>
  </widget>
  <customwidgets>
   <customwidget>
@@ -540,6 +833,24 @@
    <class>OutputWidget</class>
    <extends>QPlainTextEdit</extends>
    <header>src/OutputWidget.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ProjectExplorerWidget</class>
+   <extends>QWidget</extends>
+   <header>src/ProjectExplorerWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>SearchPanelWidget</class>
+   <extends>QWidget</extends>
+   <header>src/SearchPanelWidget.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>GitPanelWidget</class>
+   <extends>QWidget</extends>
+   <header>src/GitPanelWidget.h</header>
+   <container>1</container>
   </customwidget>
  </customwidgets>
  <resources>

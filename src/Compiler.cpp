@@ -63,13 +63,13 @@ QString Compiler::command() const {
 
 QString Compiler::commandFor(const QString &inputFile) const {
   QString i = QFileInfo(inputFile).fileName();
-  QString p = QFileInfo(inputFile).absolutePath();
+  QString p = QDir::toNativeSeparators(QFileInfo(inputFile).absolutePath());
   QString o = QFileInfo(inputFile).baseName();
 
-  QString q = QCoreApplication::applicationDirPath();
+  QString q = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
   QFileInfo cmp = QFileInfo(path_);
-  QString c = cmp.isAbsolute() ? cmp.absolutePath() : q + "/" + cmp.path();
-  QString d = QDir::currentPath();
+  QString c = QDir::toNativeSeparators(cmp.isAbsolute() ? cmp.absolutePath() : QCoreApplication::applicationDirPath() + "/" + cmp.path());
+  QString d = QDir::toNativeSeparators(QDir::currentPath());
   
   // Add the input and output files to the command line.
   // Then replace `-r` with `-rfilename`.

@@ -16,7 +16,12 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QLabel>
 #include <QMainWindow>
+#include <QProcess>
+#include <QSet>
 #include <QStack>
 #include <QListWidget>
 #include "Server.h"
@@ -44,6 +49,8 @@ class MainWindow: public QMainWindow {
   void on_actionNewInc_triggered();
   void on_actionNewBlank_triggered();
   void on_actionOpen_triggered();
+  void on_actionOpenFolder_triggered();
+  void on_actionCloseFolder_triggered();
   void on_actionClose_triggered();
   void on_actionQuit_triggered();
   void on_actionSave_triggered();
@@ -58,6 +65,7 @@ class MainWindow: public QMainWindow {
 
   void on_actionFind_triggered();
   void on_actionFindNext_triggered();
+  void on_actionSearchProject_triggered();
   void on_actionReplaceNext_triggered();
   void on_actionReplaceAll_triggered();
   void on_actionGoToLine_triggered();
@@ -78,6 +86,9 @@ class MainWindow: public QMainWindow {
 
   void on_actionDarkMode_triggered();
   void on_actionMRU_triggered();
+  void on_actionToggleExplorer_triggered();
+  void on_actionToggleGit_triggered();
+  void on_actionToggleOutput_triggered();
 
   void on_actionCompiler_triggered();
   void on_actionServer_triggered();
@@ -96,7 +107,62 @@ class MainWindow: public QMainWindow {
 
   void errorClicked();
 
+  void onExplorerFileOpened(const QString& filePath);
+  void onExplorerFileRenamed(const QString& oldPath, const QString& newPath);
+  void onExplorerFileDeleted(const QString& filePath);
+  void onExplorerStatusMessage(const QString& message);
+  void onCloseOutputClicked();
+  void onClearOutputClicked();
+  void onPopupItemActivated(QListWidgetItem* item);
+  void onCompileReadyRead();
+  void onCompileFinished(int exitCode, QProcess::ExitStatus exitStatus);
+  void onCompileError(QProcess::ProcessError error);
+  void onActivityExplorerClicked();
+  void onActivitySearchClicked();
+  void onActivityGitClicked();
+  void onSearchResultActivated(const QString& filePath, int lineNumber);
+
  private:
+  struct MemberInfo {
+    QString name;
+    QString type;
+    QString signature;
+    bool isMethod = false;
+  };
+
+  struct CachedInclude {
+    QDateTime lastModified;
+    QString content;
+  };
+
+  void openFolder(const QString& dirPath);
+  void showSidebarPage(int pageIndex, bool toggleIfActive = false);
+  void updateActivityBarTheme(bool darkMode);
+  void startCompile(bool runAfter);
+  void appendOutputText(const QString& text);
+  void updateOutputPanelTheme(bool darkMode);
+  void showOutputPanel();
+  void hideParamHint();
+  void updateParameterHint();
+  QString lookupSignature(const QString& funcName, const QString& receiverChain = QString(), const QString& text = QString(), int dotPos = -1);
+  QString formatSignatureHtml(const QString& signature, int activeParamIndex, bool darkMode) const;
+  void updateGhostTextFromPopup();
+  void seedModernPawnSymbols();
+  void rebuildCodeIndex();
+  void indexSourceCode(const QString& text, bool fromInclude = false);
+  void indexIncludesFor(const QString& text, const QString& baseFilePath, QSet<QString>& visited, int depth);
+  QString resolveIncludePath(const QString& includeName, bool isAngled, const QString& baseFilePath) const;
+  QString readIncludeCached(const QString& absolutePath);
+  void propagateAliases();
+  QString resolveExpressionType(const QString& chain) const;
+  void indexJsonObject(const QString& text, int openBracePos, const QString& prefix);
+  int findMatchingBrace(const QString& text, int openBracePos) const;
+  QString findEnclosingClass(const QString& text, int pos) const;
+  QStringList resolveDotMembers(const QString& text, int dotPos);
+  QStringList resolveNamespaceMembers(const QString& text, int colonPos);
+  QStringList resolveIncludeCompletions(const QString& typedPath, bool isAngled) const;
+  QStringList resolveTypeCompletions(bool isReturnType) const;
+  void showCompletionPopup(EditorWidget* editor, const QStringList& items, const QStringList& displayItems, int replaceStart, const QString& suffix = QString());
   QString deprototype(QString func);
   void hidePopup();
   void startWord();
@@ -122,6 +188,10 @@ class MainWindow: public QMainWindow {
   Ui::MainWindow *ui_;
   QVector<EditorWidget*> editors_;
   Server server_;
+  QProcess* compileProcess_ = nullptr;
+  bool runAfterCompile_ = false;
+  QString compilingFile_;
+  QElapsedTimer compileTimer_;
 
   void createTab(const QString& title, const QString& tooltip);
 
@@ -155,7 +225,26 @@ class MainWindow: public QMainWindow {
   // transitive includes.  Obviously not all includes, but combined with natives it is a lot.
   QHash<QString, predictions_s> predictions_;
   QVector<suggestions_s> suggestions_;
+  QStringList memberSuggestions_;
   QListWidget* popup_ = nullptr;
+  QLabel* paramHint_ = nullptr;
+  QString inlineSuggestionFull_;
+  bool dotCompletionActive_ = false;
+  int dotReplaceStart_ = -1;
+  QString completionSuffix_;
+
+  // Code intelligence index for custom Pawn compiler (OOP, JSON, Namespace, Dot Operator).
+  QHash<QString, QString> nativeSignatures_;
+  QHash<QString, QString> functionSignatures_;
+  QHash<QString, QString> classParents_;
+  QHash<QString, QHash<QString, MemberInfo>> classMembers_;
+  QHash<QString, QString> varTypes_;
+  QHash<QString, QString> varAliases_;
+  QHash<QString, QSet<QString>> jsonMembers_;
+  QHash<QString, QSet<QString>> namespaceMembers_;
+  QHash<QString, QSet<QString>> dotHistory_;
+  QSet<QString> includedSymbols_;
+  QHash<QString, CachedInclude> includeFileCache_;
 
   // Store the currently edited word for faster lookups.
   int wordStart_ = -1; // `-1` when the current text isn't a symbol or number.

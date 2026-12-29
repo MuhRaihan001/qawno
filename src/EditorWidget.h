@@ -65,10 +65,16 @@ class EditorWidget: public QPlainTextEdit {
   void duplicateSelection(bool lines);
   void deleteSelection();
 
+  void setGhostText(const QString &text);
+  QString ghostText() const;
+  bool hasGhostText() const;
+  void clearGhostText();
+
  public slots:
   void jumpToLine(long line);
 
  protected:
+  void paintEvent(QPaintEvent *event) override;
   void resizeEvent(QResizeEvent *event) override;
   void keyPressEvent(QKeyEvent *event) override;
 
@@ -93,6 +99,7 @@ class EditorWidget: public QPlainTextEdit {
   bool usingDarkMode = false;
   int tabWidth_ = 4;
   int indentWidth_ = 4;
+  QString ghostText_;
 };
 
 #endif // EDITORWIDGET_H

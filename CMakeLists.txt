@@ -13,7 +13,7 @@
 # You should have received a copy of the GNU General Public License
 # along with qawno. If not, see <http://www.gnu.org/licenses/>.
 
-cmake_minimum_required(VERSION 3.0)
+cmake_minimum_required(VERSION 3.5)
 cmake_policy(SET CMP0048 NEW)
 
 project(Qawno VERSION 1.0.0 LANGUAGES CXX)
@@ -46,10 +46,13 @@ set(HEADERS
   src/ServerSettingsDialog.h
   src/EditorWidget.h
   src/FindDialog.h
+  src/GitPanelWidget.h
   src/GoToDialog.h
   src/MainWindow.h
   src/OutputWidget.h
+  src/ProjectExplorerWidget.h
   src/ReplaceDialog.h
+  src/SearchPanelWidget.h
   src/Server.h
   src/StatusBar.h
   src/SyntaxHighlighter.h
@@ -62,11 +65,14 @@ set(SOURCES
   src/ServerSettingsDialog.cpp
   src/EditorWidget.cpp
   src/FindDialog.cpp
+  src/GitPanelWidget.cpp
   src/GoToDialog.cpp
   src/main.cpp
   src/MainWindow.cpp
   src/OutputWidget.cpp
+  src/ProjectExplorerWidget.cpp
   src/ReplaceDialog.cpp
+  src/SearchPanelWidget.cpp
   src/Server.cpp
   src/StatusBar.cpp
   src/SyntaxHighlighter.cpp

@@ -16,27 +16,33 @@
 #include "SyntaxHighlighter.h"
 
 SyntaxHighlighter::ColorScheme SyntaxHighlighter::defaultColorScheme = {
-  Qt::darkBlue,
-  Qt::blue,
-  Qt::darkGreen,
-  Qt::darkGreen,
-  Qt::black,
-  Qt::darkMagenta,
-  Qt::darkMagenta,
-  Qt::darkRed,
-  QColor(0x906040)
+  Qt::darkBlue,         // defaultColor
+  Qt::blue,             // keyword
+  QColor(0x2B91AF),     // type
+  QColor(0x795E26),     // builtin
+  QColor(0x001080),     // member (after dot operator)
+  Qt::darkGreen,        // cComment
+  Qt::darkGreen,        // cppComment
+  Qt::black,            // identifier
+  Qt::darkMagenta,      // number
+  Qt::darkMagenta,      // character
+  Qt::darkRed,          // string
+  QColor(0x906040)      // preprocessor
 };
 
 SyntaxHighlighter::ColorScheme SyntaxHighlighter::darkModeColorScheme = {
-  QColor(0xABB2BF),
-  QColor(0x10B1FE),
-  QColor(0x636D83),
-  QColor(0x636D83),
-  QColor(0xCCCCCC),
-  QColor(0xFF78F8),
-  QColor(0xFF78F8),
-  QColor(0xF9C859),
-  QColor(0x9F71CA)
+  QColor(0xABB2BF),     // defaultColor
+  QColor(0x10B1FE),     // keyword
+  QColor(0x4EC9B0),     // type
+  QColor(0xDCDCAA),     // builtin
+  QColor(0x9CDCFE),     // member (after dot operator)
+  QColor(0x636D83),     // cComment
+  QColor(0x636D83),     // cppComment
+  QColor(0xCCCCCC),     // identifier
+  QColor(0xFF78F8),     // number
+  QColor(0xFF78F8),     // character
+  QColor(0xF9C859),     // string
+  QColor(0x9F71CA)      // preprocessor
 };
 
 SyntaxHighlighter::SyntaxHighlighter(QObject *parent)
@@ -44,68 +50,34 @@ SyntaxHighlighter::SyntaxHighlighter(QObject *parent)
 {
   colorScheme_ = defaultColorScheme;
 
-  keywords_
-    << "@"
-    << "@foreign"
-    << "@global"
-    << "@hook"
-    << "@ptask"
-    << "@remote"
-    << "@return"
-    << "@task"
-    << "@test"
-    << "@timer"
-    << "_"
-    << "__addressof"
-    << "__emit"
-    << "__nameof"
-    << "__pragma"
-    << "assert"
-    << "break"
-    << "case"
-    << "char"
-    << "const"
-    << "continue"
-    << "decl"
-    << "default"
-    << "defer"
-    << "defined"
-    << "do"
-    << "else"
-    << "enum"
-    << "exit"
-    << "false"
-    << "final"
-    << "for"
-    << "foreach"
-    << "foreign"
-    << "forward"
-    << "global"
-    << "goto"
-    << "if"
-    << "inline"
-    << "hook"
-    << "native"
-    << "new"
-    << "operator"
-    << "ptask"
-    << "public"
-    << "repeat"
-    << "return"
-    << "sizeof"
-    << "sleep"
-    << "state"
-    << "static"
-    << "stock"
-    << "stop"
-    << "switch"
-    << "tagof"
-    << "task"
-    << "timer"
-    << "true"
-    << "using"
-    << "while"
-    << "yield";
+  keywords_ = {
+    "@", "@foreign", "@global", "@hook", "@ptask", "@remote",
+    "@return", "@task", "@test", "@timer", "_",
+    "__addressof", "__emit", "__inline", "__nameof", "__pragma",
+    "assert", "break", "case", "char", "class", "const",
+    "constructor", "continue", "decl", "default", "defer",
+    "defined", "delete", "destructor", "do", "else", "enum",
+    "exit", "extends", "false", "final", "for", "foreach",
+    "foreign", "forward", "global", "goto", "hook", "if",
+    "inline", "namespace", "native", "new", "null", "operator",
+    "private", "ptask", "public", "repeat", "return", "sizeof",
+    "sleep", "state", "static", "stock", "stop", "super",
+    "switch", "tagof", "task", "this", "timer", "true",
+    "using", "while", "yield"
+  };
+
+  // Strict types & ownership annotations from modified Pawn compiler.
+  types_ = {
+    "int", "float", "bool", "string", "json", "any", "void",
+    "owned", "borrowed", "mut", "Float"
+  };
+
+  // Built-in compiler functions (Slice, JSON, Ownership).
+  builtins_ = {
+    "make", "append", "len", "cap", "copy",
+    "move", "clone",
+    "json_push", "json_parse", "json_stringify", "json_type"
+  };
 }
 
 SyntaxHighlighter::~SyntaxHighlighter() {
@@ -133,11 +105,19 @@ bool SyntaxHighlighter::isHexDigit(QChar c) {
     return true;
   }
   char cc = c.toLatin1();
-  return (cc >= 'a' && cc <= 'f') || (cc >= 'A' && cc <= 'F') || cc == 'x';
+  return (cc >= 'a' && cc <= 'f') || (cc >= 'A' && cc <= 'F') || cc == 'x' || cc == 'X';
 }
 
 bool SyntaxHighlighter::isKeyword(const QString &s) {
   return keywords_.contains(s);
+}
+
+bool SyntaxHighlighter::isType(const QString &s) {
+  return types_.contains(s);
+}
+
+bool SyntaxHighlighter::isBuiltin(const QString &s) {
+  return builtins_.contains(s);
 }
 
 void SyntaxHighlighter::highlightBlock(const QString &text) {
@@ -157,6 +137,26 @@ void SyntaxHighlighter::highlightBlock(const QString &text) {
   };
 
   State state = (State)previousBlockState();
+  bool afterDot = false;
+  bool escaped = false;
+
+  auto formatIdentifier = [&](int startIdx, int length) {
+    QString ident = text.mid(startIdx, length);
+    if (isKeyword(ident)) {
+      setFormat(startIdx, length, colorScheme_.keyword);
+    } else if (isType(ident)) {
+      setFormat(startIdx, length, colorScheme_.type);
+    } else if (isBuiltin(ident)) {
+      setFormat(startIdx, length, colorScheme_.builtin);
+    } else if (afterDot) {
+      setFormat(startIdx, length, colorScheme_.member);
+    } else {
+      setFormat(startIdx, length, colorScheme_.identifier);
+    }
+    afterDot = false;
+  };
+
+  int identStart = -1;
 
   for (int i = 0; i < text.length(); ++i) {
     switch (state) {
@@ -174,13 +174,13 @@ void SyntaxHighlighter::highlightBlock(const QString &text) {
         setFormat(i - 1, 2, colorScheme_.cComment);
         state = Comment;
       } else {
+        --i;
         state = Unknown;
       }
       break;
     case CommentEnd:
       setFormat(i, 1, colorScheme_.cComment);
-      if (text[i] == '/')
-      {
+      if (text[i] == '/') {
         state = Unknown;
       } else if (text[i] == '*') {
         state = CommentEnd;
@@ -190,17 +190,11 @@ void SyntaxHighlighter::highlightBlock(const QString &text) {
       break;
     case Identifier:
       if (isIdentifierChar(text[i])) {
-        setFormat(i, 1, colorScheme_.identifier);
+        setFormat(i, 1, afterDot ? colorScheme_.member : colorScheme_.identifier);
       } else {
+        formatIdentifier(identStart, i - identStart);
+        identStart = -1;
         --i;
-        QString ident;
-        int start = i;
-        while (start >= 0 && isIdentifierChar(text[start])) {
-          ident.prepend(text[start--]);
-        }
-        if (isKeyword(ident)) {
-          setFormat(start + 1, ident.length(), colorScheme_.keyword);
-        }
         state = Unknown;
       }
       break;
@@ -214,13 +208,21 @@ void SyntaxHighlighter::highlightBlock(const QString &text) {
       break;
     case CharacterLiteral:
       setFormat(i, 1, colorScheme_.character);
-      if (text[i] == '\'') {
+      if (escaped) {
+        escaped = false;
+      } else if (text[i] == '\\') {
+        escaped = true;
+      } else if (text[i] == '\'') {
         state = Unknown;
       }
       break;
     case StringLiteral:
       setFormat(i, 1, colorScheme_.string);
-      if (text[i] == '\"') {
+      if (escaped) {
+        escaped = false;
+      } else if (text[i] == '\\') {
+        escaped = true;
+      } else if (text[i] == '\"') {
         state = Unknown;
       }
       break;
@@ -228,43 +230,55 @@ void SyntaxHighlighter::highlightBlock(const QString &text) {
       if (text[i] == '\\') {
         state = PreprocessorNextLine;
         goto end;
+      } else if (text[i].isSpace()) {
+        state = Unknown;
       } else {
-        if (text[i].isSpace()) {
-          state = Unknown;
-        } else {
-          setFormat(i, 1, colorScheme_.preprocessor);
-        }
+        setFormat(i, 1, colorScheme_.preprocessor);
       }
       break;
     case PreprocessorNextLine:
       break;
     default:
       if (text[i] == '\'') {
+        afterDot = false;
+        escaped = false;
         state = CharacterLiteral;
         setFormat(i, 1, colorScheme_.character);
       } else if (isIdentifierFirstChar(text[i])) {
+        identStart = i;
         state = Identifier;
-        setFormat(i, 1, colorScheme_.identifier);
+        setFormat(i, 1, afterDot ? colorScheme_.member : colorScheme_.identifier);
       } else if (text[i].isDigit()) {
+        afterDot = false;
         setFormat(i, 1, colorScheme_.number);
         state = NumericLiteral;
       } else if (text[i] == '/') {
+        afterDot = false;
         state = CommentBegin;
       } else if (text[i] == '\"') {
+        afterDot = false;
+        escaped = false;
         state = StringLiteral;
         setFormat(i, 1, colorScheme_.string);
       } else if (text[i] == '#') {
+        afterDot = false;
         state = Preprocessor;
         setFormat(i, 1, colorScheme_.preprocessor);
+      } else if (text[i] == '.') {
+        // Dot operator (skip '..' and '...' range/variadic operators).
+        bool isMultiDot = (i + 1 < text.length() && text[i + 1] == '.') ||
+                          (i > 0 && text[i - 1] == '.');
+        afterDot = !isMultiDot;
       } else if (text[i] == '<') {
+        afterDot = false;
         if (text.contains("#include") || text.contains("#tryinclude")) {
-          int count = 0;
-          while (count < text.length()) {
-            ++count;
-          }
+          int endAngle = text.indexOf('>', i + 1);
+          int count = (endAngle != -1) ? (endAngle - i + 1) : (text.length() - i);
           setFormat(i, count, colorScheme_.string);
-          i += count;
+          i += count - 1;
         }
+      } else if (!text[i].isSpace()) {
+        afterDot = false;
       }
       break;
     }
@@ -273,18 +287,12 @@ void SyntaxHighlighter::highlightBlock(const QString &text) {
 end:
   // Some styles automatically end at the end of a line.
   switch (state) {
-  case Identifier: {
-    QString ident;
-    int start = text.length() - 1;
-    while (start >= 0 && isIdentifierChar(text[start])) {
-      ident.prepend(text[start--]);
-    }
-    if (isKeyword(ident)) {
-      setFormat(start + 1, ident.length(), colorScheme_.keyword);
+  case Identifier:
+    if (identStart >= 0) {
+      formatIdentifier(identStart, text.length() - identStart);
     }
     setCurrentBlockState((int)Unknown);
     break;
-  }
   case CommentBegin:
   case NumericLiteral:
   case Preprocessor:
