@@ -38,6 +38,7 @@ public:
 
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
+  app.setStyle("Fusion");
 
   QCoreApplication::setApplicationName("Qawno");
   QCoreApplication::setApplicationVersion(QAWNO_VERSION_STRING);

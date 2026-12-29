@@ -48,8 +48,15 @@ QSize EditorLineNumberWidget::sizeHint() const {
 
 void EditorLineNumberWidget::paintEvent(QPaintEvent *event) {
   QPainter painter(this);
-  painter.setPen(palette().windowText().color());
-  painter.fillRect(event->rect(), palette().window().color());
+  bool dark = editor()->isDarkMode();
+  QColor bgColor = dark ? QColor(0x282C34) : QColor(0xF0F0F0);
+  QColor fgColor = dark ? QColor(0x636D83) : QColor(0x6E6E6E);
+  QColor borderColor = dark ? QColor(0x181A1F) : QColor(0xDCDCDC);
+
+  painter.fillRect(event->rect(), bgColor);
+  painter.setPen(borderColor);
+  painter.drawLine(width() - 1, event->rect().top(), width() - 1, event->rect().bottom());
+  painter.setPen(fgColor);
 
   QTextBlock block = editor()->firstVisibleBlock();
   QPointF contentOffset = editor()->contentOffset();
@@ -158,21 +165,22 @@ void EditorWidget::setIndentWidth(int width) {
   indentWidth_ = width;
 }
 
-void EditorWidget::toggleDarkMode(bool toggle) {
-  QPalette lineNumAreaPalette;
+void EditorWidget::toggleDarkMode(bool toggle, bool rehighlightNow) {
+  usingDarkMode = toggle;
   if (toggle) {
     highlighter_.setColorScheme(SyntaxHighlighter::darkModeColorScheme);
-    lineNumAreaPalette.setColor(lineNumberArea_.backgroundRole(), QColor(0x2D333D));
-    lineNumAreaPalette.setColor(lineNumberArea_.foregroundRole(), QColor(0x636D83));
   } else {
     highlighter_.setColorScheme(SyntaxHighlighter::defaultColorScheme);
-    lineNumAreaPalette.setColor(lineNumberArea_.backgroundRole(), Qt::lightGray);
-    lineNumAreaPalette.setColor(lineNumberArea_.foregroundRole(), Qt::black);
   }
-  usingDarkMode = toggle;
-  highlighter_.rehighlight();
-  lineNumberArea_.setPalette(lineNumAreaPalette);
+  if (rehighlightNow) {
+    highlighter_.rehighlight();
+  }
+  lineNumberArea_.QWidget::update();
   highlightCurrentLine();
+}
+
+void EditorWidget::rehighlight() {
+  highlighter_.rehighlight();
 }
 
 void EditorWidget::jumpToLine(long line) {

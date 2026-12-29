@@ -353,6 +353,7 @@
     <addaction name="actionNewInc"/>
     <addaction name="actionNewBlank"/>
     <addaction name="actionOpen"/>
+    <addaction name="actionQuickOpen"/>
     <addaction name="actionOpenFolder"/>
     <addaction name="actionCloseFolder"/>
     <addaction name="actionClose"/>
@@ -476,6 +477,17 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+O</string>
+   </property>
+  </action>
+  <action name="actionQuickOpen">
+   <property name="text">
+    <string>Quick Open File...</string>
+   </property>
+   <property name="toolTip">
+    <string>Search and open files in the project by name</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+P</string>
    </property>
   </action>
   <action name="actionOpenFolder">

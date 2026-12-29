@@ -51,6 +51,7 @@ set(HEADERS
   src/MainWindow.h
   src/OutputWidget.h
   src/ProjectExplorerWidget.h
+  src/QuickOpenDialog.h
   src/ReplaceDialog.h
   src/SearchPanelWidget.h
   src/Server.h
@@ -71,6 +72,7 @@ set(SOURCES
   src/MainWindow.cpp
   src/OutputWidget.cpp
   src/ProjectExplorerWidget.cpp
+  src/QuickOpenDialog.cpp
   src/ReplaceDialog.cpp
   src/SearchPanelWidget.cpp
   src/Server.cpp

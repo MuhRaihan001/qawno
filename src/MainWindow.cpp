@@ -35,6 +35,7 @@
 #include <QColorDialog>
 #include <QPainter>
 #include <QPixmap>
+#include <QTimer>
 
 #include "AboutDialog.h"
 #include "Compiler.h"
@@ -47,6 +48,7 @@
 #include "MainWindow.h"
 #include "OutputWidget.h"
 #include "ProjectExplorerWidget.h"
+#include "QuickOpenDialog.h"
 #include "ReplaceDialog.h"
 #include "SearchPanelWidget.h"
 #include "StatusBar.h"
@@ -71,19 +73,19 @@ MainWindow::MainWindow(QWidget *parent)
   defaultPalette = ui_->splitter->palette();
 
   QPalette darkPalette;
-  darkPalette.setColor(QPalette::Window, QColor(0x282C34));
-  darkPalette.setColor(QPalette::WindowText, Qt::black);
+  darkPalette.setColor(QPalette::Window, QColor(0x21252B));
+  darkPalette.setColor(QPalette::WindowText, QColor(0xCCCCCC));
   darkPalette.setColor(QPalette::Base, QColor(0x282C34));
-  darkPalette.setColor(QPalette::AlternateBase, QColor(0x282C34));
-  darkPalette.setColor(QPalette::ToolTipBase, Qt::white);
-  darkPalette.setColor(QPalette::ToolTipText, Qt::white);
-  darkPalette.setColor(QPalette::Text, Qt::white);
-  darkPalette.setColor(QPalette::Button, QColor(53, 53, 53));
-  darkPalette.setColor(QPalette::ButtonText, Qt::white);
+  darkPalette.setColor(QPalette::AlternateBase, QColor(0x21252B));
+  darkPalette.setColor(QPalette::ToolTipBase, QColor(0x252526));
+  darkPalette.setColor(QPalette::ToolTipText, QColor(0xCCCCCC));
+  darkPalette.setColor(QPalette::Text, QColor(0xCCCCCC));
+  darkPalette.setColor(QPalette::Button, QColor(0x2C313A));
+  darkPalette.setColor(QPalette::ButtonText, QColor(0xCCCCCC));
   darkPalette.setColor(QPalette::BrightText, Qt::red);
-  darkPalette.setColor(QPalette::Link, QColor(42, 130, 218));
+  darkPalette.setColor(QPalette::Link, QColor(0x4FC1FF));
   darkPalette.setColor(QPalette::Highlight, QColor(0x324054));
-  darkPalette.setBrush(QPalette::HighlightedText, QBrush(Qt::NoBrush));
+  darkPalette.setColor(QPalette::HighlightedText, Qt::white);
 
   darkModePalette = darkPalette;
 
@@ -93,58 +95,11 @@ MainWindow::MainWindow(QWidget *parent)
   bool useMRU = settings.value("MRU", false).toBool();
   ui_->actionMRU->setChecked(useMRU);
 
-  if (useDarkMode) {
-    ui_->outerWidget->setPalette(darkModePalette);
-  } else {
-    ui_->outerWidget->setPalette(defaultPalette);
-  }
-  ui_->projectExplorer->toggleDarkMode(useDarkMode);
-  ui_->searchPanel->toggleDarkMode(useDarkMode);
-  ui_->gitPanel->toggleDarkMode(useDarkMode);
-  updateActivityBarTheme(useDarkMode);
-  updateOutputPanelTheme(useDarkMode);
+  applyTheme(useDarkMode);
 
   resize(settings.value("WindowSize", QSize(800, 600)).toSize());
   if (settings.value("Maximized", false).toBool()) {
     setWindowState(Qt::WindowMaximized);
-  }
-
-  bool folderOpenedFromArgs = false;
-  int loaded = 0;
-  if (QApplication::instance()->arguments().size() > 1) {
-    QString arg = QApplication::instance()->arguments()[1];
-    QFileInfo argInfo(arg);
-    if (argInfo.exists() && argInfo.isDir()) {
-      openFolder(argInfo.absoluteFilePath());
-      folderOpenedFromArgs = true;
-    } else if (loadFile(arg)) {
-      ++loaded;
-    }
-  } else if (settings.contains("LastFiles")) {
-    QStringList lastOpenedFileNames = settings.value("LastFiles").toStringList();
-    int idx = settings.contains("LastStarts") && settings.contains("LastEnds") ? 0 : -1000000;
-    QVariantList lastStarts = settings.value("LastStarts", QVariantList()).toList();
-    QVariantList lastEnds = settings.value("LastEnds", QVariantList()).toList();
-    for (auto const & i : lastOpenedFileNames) {
-      if (!i.isEmpty() && loadFile(i)) {
-        ++loaded;
-        if (idx >= 0) {
-          EditorWidget* editor = editors_.last();
-          QTextCursor cursor = editor->textCursor();
-          int p0 = lastStarts[idx].toInt();
-          int p1 = lastStarts[idx].toInt();
-          cursor.setPosition(p0, QTextCursor::MoveAnchor);
-          cursor.setPosition(p1, QTextCursor::KeepAnchor);
-          editor->setFocus(Qt::OtherFocusReason);
-          editor->setTextCursor(cursor);
-          editor->ensureCursorVisible();
-        }
-      }
-      ++idx;
-    }
-  }
-  if (loaded == 0) {
-    on_actionNewGM_triggered();
   }
 
   connect(ui_->tabWidget, SIGNAL(currentChanged(int)), SLOT(currentChanged(int)));
@@ -181,16 +136,7 @@ MainWindow::MainWindow(QWidget *parent)
           this, &MainWindow::onExplorerStatusMessage);
   QApplication::instance()->installEventFilter(this);
 
-  if (!folderOpenedFromArgs) {
-    QString lastFolder = settings.value("LastFolder").toString();
-    if (!lastFolder.isEmpty() && QDir(lastFolder).exists()) {
-      openFolder(lastFolder);
-    }
-  }
-
-  bool explorerVisible = folderOpenedFromArgs
-    ? true
-    : settings.value("ExplorerVisible", true).toBool();
+  bool explorerVisible = settings.value("ExplorerVisible", true).toBool();
   ui_->sidebarStack->setCurrentIndex(0);
   ui_->sidebarStack->setVisible(explorerVisible);
   ui_->actionToggleExplorer->setChecked(explorerVisible);
@@ -212,13 +158,77 @@ MainWindow::MainWindow(QWidget *parent)
     ui_->splitter->restoreState(settings.value("SplitterState").toByteArray());
   }
 
-  loadNativeList();
   seedModernPawnSymbols();
-  rebuildCodeIndex();
-
   updateTitle();
 
-  ui_->tabWidget->setCurrentIndex(settings.value("LastViewed", 0).toInt());
+  // Defer session restore, folder tree, native list, and code indexing until right after show()
+  // so the IDE window opens instantaneously.
+  QTimer::singleShot(0, this, [this]() {
+    QSettings s;
+    bool folderOpenedFromArgs = false;
+    int loaded = 0;
+
+    if (QApplication::instance()->arguments().size() > 1) {
+      QString arg = QApplication::instance()->arguments()[1];
+      QFileInfo argInfo(arg);
+      if (argInfo.exists() && argInfo.isDir()) {
+        openFolder(argInfo.absoluteFilePath());
+        folderOpenedFromArgs = true;
+      } else if (loadFile(arg)) {
+        ++loaded;
+      }
+    } else if (s.contains("LastFiles")) {
+      QStringList lastOpenedFileNames = s.value("LastFiles").toStringList();
+      int idx = s.contains("LastStarts") && s.contains("LastEnds") ? 0 : -1000000;
+      QVariantList lastStarts = s.value("LastStarts", QVariantList()).toList();
+      for (auto const & i : lastOpenedFileNames) {
+        if (!i.isEmpty() && QFileInfo::exists(i) && loadFile(i)) {
+          ++loaded;
+          if (idx >= 0 && idx < lastStarts.size()) {
+            EditorWidget* editor = editors_.last();
+            QTextCursor cursor = editor->textCursor();
+            int p0 = qMin(lastStarts[idx].toInt(), editor->document()->characterCount() - 1);
+            if (p0 >= 0) {
+              cursor.setPosition(p0, QTextCursor::MoveAnchor);
+              editor->setTextCursor(cursor);
+              editor->ensureCursorVisible();
+            }
+          }
+        }
+        ++idx;
+      }
+    }
+
+    if (loaded == 0) {
+      on_actionNewGM_triggered();
+    }
+
+    int lastViewed = s.value("LastViewed", 0).toInt();
+    if (lastViewed >= 0 && lastViewed < ui_->tabWidget->count()) {
+      ui_->tabWidget->setCurrentIndex(lastViewed);
+    }
+
+    if (!folderOpenedFromArgs) {
+      QString lastFolder = s.value("LastFolder").toString();
+      if (!lastFolder.isEmpty() && QDir(lastFolder).exists()) {
+        openFolder(lastFolder);
+        if (!s.value("ExplorerVisible", true).toBool()) {
+          ui_->sidebarStack->setVisible(false);
+          ui_->actionToggleExplorer->setChecked(false);
+          ui_->btnActivityExplorer->setChecked(false);
+        }
+      }
+    }
+
+    updateTitle();
+    initializing_ = false;
+
+    // Load natives and code index on next event-loop tick so editor is already interactive.
+    QTimer::singleShot(30, this, [this]() {
+      loadNativeList();
+      rebuildCodeIndex();
+    });
+  });
 }
 
 MainWindow::~MainWindow() {
@@ -275,11 +285,12 @@ QString MainWindow::deprototype(QString func) {
 }
 
 void MainWindow::loadNativeList() {
+  ui_->functions->setUpdatesEnabled(false);
   // Declare an invalid symbol for list items that aren't real symbols.
   QListWidgetItem* child;
-  QFont* fileFont = new QFont("Sans Serif", 20, 2);
-  QFont* funcFont = new QFont("Sans Serif", 12, 2);
-  QFont* headFont = new QFont("Sans Serif", 12, 2);
+  QFont fileFont("Sans Serif", 20, 2);
+  QFont funcFont("Sans Serif", 12, 2);
+  QFont headFont("Sans Serif", 12, 2);
   // Loop through all `includes/*.inc` files (ensure they aren't directories).
   QDir includes("./include", "*.inc", QDir::IgnoreCase, QDir::Files | QDir::Readable);
   for (auto const & fileName : includes.entryInfoList()) {
@@ -354,7 +365,7 @@ void MainWindow::loadNativeList() {
                 // first valid entry from this file.  Add the filename too.
                 // Extra scope for `name`.
                 child = new QListWidgetItem("\n" + fileName.fileName() + "\n", ui_->functions);
-                child->setFont(*fileFont);
+                child->setFont(fileFont);
                 child->setTextAlignment(4);
                 child->setFlags(child->flags() & ~Qt::ItemIsSelectable & ~Qt::ItemIsEnabled);
                 // Pad the natives list so indexing works, though we never see this in the status bar.
@@ -367,13 +378,13 @@ void MainWindow::loadNativeList() {
                 // Purely for Qawno titles.
                 QString name = QString::fromStdString(std::string(data + idx + 1, (size_t)len - idx - 1));
                 child = new QListWidgetItem("\n" + name + "\n", ui_->functions);
-                child->setFont(*headFont);
+                child->setFont(headFont);
                 child->setTextAlignment(4);
                 child->setFlags(child->flags() & ~Qt::ItemIsSelectable & ~Qt::ItemIsEnabled);
               } else {
                 QString name = QString::fromStdString(std::string(data + idx, (size_t)len - idx));
                 child = new QListWidgetItem(name, ui_->functions);
-                child->setFont(*funcFont);
+                child->setFont(funcFont);
                 child->setData(Qt::ToolTipRole, "native " + withArgs + ";");
                 child->setData(Qt::StatusTipRole, withArgs);
                 // Add the native to the list of auto-complete predictions with default likelihood.
@@ -388,6 +399,7 @@ not_a_native:
       }
     }
   }
+  ui_->functions->setUpdatesEnabled(true);
 }
 
 void MainWindow::itemDoubleClicked(QListWidgetItem* item) {
@@ -1389,19 +1401,29 @@ QString MainWindow::readIncludeCached(const QString& absolutePath) {
 }
 
 void MainWindow::indexIncludesFor(const QString& text, const QString& baseFilePath, QSet<QString>& visited, int depth) {
-  if (depth > 8 || visited.size() > 120) {
+  if (depth > 4 || visited.size() > 40) {
     return;
   }
 
   QRegularExpression incRe("^\\s*#(?:try)?include\\s*([\"<])([^\"<>\\r\\n]+)[\">]", QRegularExpression::MultilineOption);
   QRegularExpressionMatchIterator it = incRe.globalMatch(text);
-  while (it.hasNext() && visited.size() <= 120) {
+  while (it.hasNext() && visited.size() <= 40) {
     QRegularExpressionMatch m = it.next();
     bool isAngled = (m.captured(1) == "<");
     QString incName = m.captured(2);
+    // Skip heavy macro libraries (YSI) whose natives/macros are huge and slow to regex-scan.
+    if (isAngled && (incName.startsWith("YSI_", Qt::CaseInsensitive) ||
+                     incName.startsWith("YSI\\", Qt::CaseInsensitive) ||
+                     incName.startsWith("YSI/", Qt::CaseInsensitive))) {
+      continue;
+    }
     QString resolved = resolveIncludePath(incName, isAngled, baseFilePath);
     if (resolved.isEmpty()) {
       continue;
+    }
+    QFileInfo fi(resolved);
+    if (fi.size() > 150 * 1024) {
+      continue; // Skip oversized library headers (>150 KB); their natives come from loadNativeList().
     }
     QString key = resolved.toLower();
     if (visited.contains(key)) {
@@ -2608,7 +2630,9 @@ void MainWindow::openFolder(const QString& dirPath) {
   if (cur >= 0 && cur < fileNames_.count() && !fileNames_[cur].isEmpty()) {
     ui_->projectExplorer->selectFile(fileNames_[cur]);
   }
-  rebuildCodeIndex();
+  if (!initializing_) {
+    rebuildCodeIndex();
+  }
 }
 
 static QIcon makeActivityIcon(int kind, const QColor& color) {
@@ -2731,6 +2755,35 @@ void MainWindow::on_actionToggleGit_triggered() {
 
 void MainWindow::onSearchResultActivated(const QString& filePath, int lineNumber) {
   jumpToLine(filePath, lineNumber);
+}
+
+void MainWindow::on_actionQuickOpen_triggered() {
+  if (!quickOpenDialog_) {
+    quickOpenDialog_ = new QuickOpenDialog(this);
+    connect(quickOpenDialog_, &QuickOpenDialog::fileSelected,
+            this, &MainWindow::onQuickOpenFileSelected);
+  }
+  quickOpenDialog_->openForProject(
+    ui_->projectExplorer->rootPath(),
+    fileNames_,
+    ui_->actionDarkMode->isChecked());
+}
+
+void MainWindow::onQuickOpenFileSelected(const QString& filePath, int lineNumber) {
+  if (filePath.isEmpty()) {
+    if (lineNumber > 0) {
+      if (EditorWidget* ed = getCurrentEditor()) {
+        ed->jumpToLine(lineNumber);
+      }
+    }
+    return;
+  }
+
+  if (lineNumber > 0) {
+    jumpToLine(filePath, lineNumber);
+  } else {
+    onExplorerFileOpened(filePath);
+  }
 }
 
 void MainWindow::onExplorerFileOpened(const QString& filePath) {
@@ -3653,23 +3706,78 @@ void MainWindow::on_actionOutputFont_triggered() {
   }
 }
 
+void MainWindow::applyTheme(bool darkMode) {
+  if (darkMode) {
+    qApp->setPalette(darkModePalette);
+    ui_->outerWidget->setPalette(darkModePalette);
+    qApp->setStyleSheet(
+      "QMainWindow, QDialog, QMessageBox { background-color: #21252B; color: #CCCCCC; }"
+      "QMenuBar { background-color: #181A1F; color: #CCCCCC; border-bottom: 1px solid #121418; }"
+      "QMenuBar::item { background: transparent; padding: 4px 8px; }"
+      "QMenuBar::item:selected { background-color: #2C313A; color: #FFFFFF; }"
+      "QMenu { background-color: #21252B; color: #CCCCCC; border: 1px solid #3A3F4B; }"
+      "QMenu::item { padding: 5px 24px 5px 12px; }"
+      "QMenu::item:selected { background-color: #094771; color: #FFFFFF; }"
+      "QMenu::separator { height: 1px; background: #333842; margin: 4px 0px; }"
+      "QStatusBar { background-color: #181A1F; color: #9DA5B4; border-top: 1px solid #121418; }"
+      "QStatusBar QLabel { color: #9DA5B4; }"
+      "QTabWidget::pane { border: none; background-color: #282C34; }"
+      "QTabBar { background-color: #21252B; }"
+      "QTabBar::tab { background-color: #21252B; color: #9DA5B4; border: none; border-right: 1px solid #181A1F; padding: 6px 12px; }"
+      "QTabBar::tab:selected { background-color: #282C34; color: #FFFFFF; border-top: 2px solid #007ACC; }"
+      "QTabBar::tab:hover:!selected { background-color: #2C313A; color: #CCCCCC; }"
+      "QSplitter::handle { background-color: #181A1F; }"
+      "QSplitter::handle:horizontal { width: 2px; }"
+      "QSplitter::handle:vertical { height: 2px; }"
+      "QListWidget { background-color: #21252B; color: #CCCCCC; border: 1px solid #333842; outline: 0; }"
+      "QListWidget::item:selected { background-color: #324054; color: #FFFFFF; }"
+      "QListWidget::item:hover:!selected { background-color: #2C313A; }"
+      "OutputWidget { background-color: #1E2227; color: #CCCCCC; border: none; }"
+      "QToolTip { background-color: #252526; color: #CCCCCC; border: 1px solid #454545; padding: 3px 6px; }"
+      "QScrollBar:vertical { background: #21252B; width: 10px; margin: 0px; }"
+      "QScrollBar::handle:vertical { background: #3E4451; min-height: 24px; border-radius: 3px; }"
+      "QScrollBar::handle:vertical:hover { background: #4E5666; }"
+      "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+      "QScrollBar:horizontal { background: #21252B; height: 10px; margin: 0px; }"
+      "QScrollBar::handle:horizontal { background: #3E4451; min-width: 24px; border-radius: 3px; }"
+      "QScrollBar::handle:horizontal:hover { background: #4E5666; }"
+      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+    );
+  } else {
+    qApp->setPalette(defaultPalette);
+    ui_->outerWidget->setPalette(defaultPalette);
+    qApp->setStyleSheet(QString());
+  }
+  ui_->projectExplorer->toggleDarkMode(darkMode);
+  ui_->searchPanel->toggleDarkMode(darkMode);
+  ui_->gitPanel->toggleDarkMode(darkMode);
+  updateActivityBarTheme(darkMode);
+  updateOutputPanelTheme(darkMode);
+}
+
 void MainWindow::on_actionDarkMode_triggered() {
   QSettings settings;
   bool useDarkMode = !settings.value("DarkMode", false).toBool();
   settings.setValue("DarkMode", useDarkMode);
-  for (auto i : editors_) {
-    i->toggleDarkMode(useDarkMode);
+
+  setUpdatesEnabled(false);
+  applyTheme(useDarkMode);
+
+  EditorWidget* current = getCurrentEditor();
+  for (auto ed : editors_) {
+    // Only rehighlight the currently visible tab synchronously for an instant theme switch.
+    ed->toggleDarkMode(useDarkMode, ed == current);
   }
-  if (useDarkMode) {
-    ui_->outerWidget->setPalette(darkModePalette);
-  } else {
-    ui_->outerWidget->setPalette(defaultPalette);
-  }
-  ui_->projectExplorer->toggleDarkMode(useDarkMode);
-  ui_->searchPanel->toggleDarkMode(useDarkMode);
-  ui_->gitPanel->toggleDarkMode(useDarkMode);
-  updateActivityBarTheme(useDarkMode);
-  updateOutputPanelTheme(useDarkMode);
+  setUpdatesEnabled(true);
+
+  // Rehighlight background tabs asynchronously on the next tick.
+  QTimer::singleShot(0, this, [this, current]() {
+    for (auto ed : editors_) {
+      if (ed && ed != current) {
+        ed->rehighlight();
+      }
+    }
+  });
 }
 
 void MainWindow::updateOutputPanelTheme(bool darkMode) {
@@ -4139,7 +4247,9 @@ bool MainWindow::loadFile(const QString &fileName, const char* encoding) {
   createTab(nu ? path : file.fileName(), path);
   editors_.last()->setPlainText(input.readAll());
   parseFile(editors_.last()->toPlainText(), true);
-  rebuildCodeIndex();
+  if (!initializing_) {
+    rebuildCodeIndex();
+  }
   setFileModified(false);
   file.close();
 

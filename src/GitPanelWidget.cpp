@@ -175,7 +175,9 @@ GitPanelWidget::~GitPanelWidget() {
 
 void GitPanelWidget::setRootPath(const QString &path) {
   rootPath_ = path;
-  refresh();
+  if (isVisible()) {
+    refresh();
+  }
 }
 
 void GitPanelWidget::toggleDarkMode(bool darkMode) {

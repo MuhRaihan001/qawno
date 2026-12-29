@@ -363,20 +363,17 @@ ProjectExplorerWidget::ProjectExplorerWidget(QWidget *parent)
   emptyLayout->addStretch(1);
 
   // File tree view with Material-style folder/file icons.
+  // Defer setModel() until setRootPath() so Windows doesn't enumerate My Computer / WSL / network drives on boot.
   static MaterialIconProvider materialIcons;
   model_->setIconProvider(&materialIcons);
+  model_->setOption(QFileSystemModel::DontResolveSymlinks, true);
   model_->setFilter(QDir::AllDirs | QDir::NoDotAndDotDot | QDir::Files);
   model_->setReadOnly(false);
 
-  treeView_->setModel(model_);
   treeView_->setHeaderHidden(true);
-  treeView_->setColumnHidden(1, true); // Size
-  treeView_->setColumnHidden(2, true); // Type
-  treeView_->setColumnHidden(3, true); // Date Modified
   treeView_->setAnimated(true);
   treeView_->setIndentation(16);
   treeView_->setSortingEnabled(true);
-  treeView_->sortByColumn(0, Qt::AscendingOrder);
   treeView_->setUniformRowHeights(true);
   treeView_->setEditTriggers(QAbstractItemView::NoEditTriggers);
   treeView_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -425,6 +422,13 @@ void ProjectExplorerWidget::setRootPath(const QString &path) {
 
   rootPath_ = QDir::cleanPath(info.absoluteFilePath());
   QModelIndex rootIndex = model_->setRootPath(rootPath_);
+  if (treeView_->model() != model_) {
+    treeView_->setModel(model_);
+    treeView_->setColumnHidden(1, true); // Size
+    treeView_->setColumnHidden(2, true); // Type
+    treeView_->setColumnHidden(3, true); // Date Modified
+    treeView_->sortByColumn(0, Qt::AscendingOrder);
+  }
   treeView_->setRootIndex(rootIndex);
 
   QString folderName = info.fileName();

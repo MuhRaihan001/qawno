@@ -59,7 +59,9 @@ class EditorWidget: public QPlainTextEdit {
   int indentWidth() const;
   void setIndentWidth(int width);
 
-  void toggleDarkMode(bool toggle);
+  void toggleDarkMode(bool toggle, bool rehighlightNow = true);
+  bool isDarkMode() const { return usingDarkMode; }
+  void rehighlight();
 
   void moveSelection(int distance);
   void duplicateSelection(bool lines);

@@ -49,6 +49,7 @@ class MainWindow: public QMainWindow {
   void on_actionNewInc_triggered();
   void on_actionNewBlank_triggered();
   void on_actionOpen_triggered();
+  void on_actionQuickOpen_triggered();
   void on_actionOpenFolder_triggered();
   void on_actionCloseFolder_triggered();
   void on_actionClose_triggered();
@@ -121,6 +122,7 @@ class MainWindow: public QMainWindow {
   void onActivitySearchClicked();
   void onActivityGitClicked();
   void onSearchResultActivated(const QString& filePath, int lineNumber);
+  void onQuickOpenFileSelected(const QString& filePath, int lineNumber);
 
  private:
   struct MemberInfo {
@@ -136,6 +138,7 @@ class MainWindow: public QMainWindow {
   };
 
   void openFolder(const QString& dirPath);
+  void applyTheme(bool darkMode);
   void showSidebarPage(int pageIndex, bool toggleIfActive = false);
   void updateActivityBarTheme(bool darkMode);
   void startCompile(bool runAfter);
@@ -189,6 +192,7 @@ class MainWindow: public QMainWindow {
   QVector<EditorWidget*> editors_;
   Server server_;
   QProcess* compileProcess_ = nullptr;
+  class QuickOpenDialog* quickOpenDialog_ = nullptr;
   bool runAfterCompile_ = false;
   QString compilingFile_;
   QElapsedTimer compileTimer_;
@@ -232,6 +236,7 @@ class MainWindow: public QMainWindow {
   bool dotCompletionActive_ = false;
   int dotReplaceStart_ = -1;
   QString completionSuffix_;
+  bool initializing_ = true;
 
   // Code intelligence index for custom Pawn compiler (OOP, JSON, Namespace, Dot Operator).
   QHash<QString, QString> nativeSignatures_;
