@@ -20,14 +20,26 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMainWindow>
+#include <QPointer>
 #include <QProcess>
 #include <QSet>
 #include <QStack>
+#include <QTabWidget>
+#include <QTimer>
+#include <QToolButton>
 #include <QListWidget>
 #include "Server.h"
 #include "EditorWidget.h"
+#include "PawnIntelligence.h"
 #include "Theme.h"
+
+class CommandPaletteDialog;
+class SymbolOutlineWidget;
+class IncludeGraphWidget;
+class ProblemsPanelWidget;
+class ReferencesPanelWidget;
 
 namespace Ui {
   class MainWindow;
@@ -72,6 +84,10 @@ class MainWindow: public QMainWindow {
   void on_actionReplaceNext_triggered();
   void on_actionReplaceAll_triggered();
   void on_actionGoToLine_triggered();
+  void on_actionCommandPalette_triggered();
+  void on_actionGoToDefinition_triggered();
+  void on_actionFindReferences_triggered();
+  void on_actionGoToSymbol_triggered();
 
   void on_actionCompile_triggered();
   void on_actionCompileRun_triggered();
@@ -125,8 +141,14 @@ class MainWindow: public QMainWindow {
   void onActivityExplorerClicked();
   void onActivitySearchClicked();
   void onActivityGitClicked();
+  void onActivityOutlineClicked();
+  void onActivityIncludesClicked();
   void onSearchResultActivated(const QString& filePath, int lineNumber);
   void onQuickOpenFileSelected(const QString& filePath, int lineNumber);
+  void onNativeFilterChanged(const QString& text);
+  void onNativeContextMenu(const QPoint& pos);
+  void onIntelligenceDebounceTimeout();
+  void goToDefinitionForSymbol(const QString& symbolName);
 
  private:
   struct MemberInfo {
@@ -142,6 +164,12 @@ class MainWindow: public QMainWindow {
   };
 
   void openFolder(const QString& dirPath);
+  void setupIntelligencePanels();
+  void refreshIntelligenceForCurrentFile(bool includeRecursive = false);
+  void refreshIncludeGraph();
+  void syncCompilerIncludeDirs();
+  void showBottomTab(int tabIndex);
+  QString hoverHtmlForSymbol(const QString& symbolName);
   void setTheme(AppTheme theme);
   void applyTheme(AppTheme theme);
   void applyCompilerDiagnosticsFromOutput(const QString& outputText);
@@ -202,6 +230,18 @@ class MainWindow: public QMainWindow {
   Server server_;
   QProcess* compileProcess_ = nullptr;
   class QuickOpenDialog* quickOpenDialog_ = nullptr;
+  CommandPaletteDialog* commandPalette_ = nullptr;
+  PawnIntelligence intelligence_;
+  QTimer* intelligenceTimer_ = nullptr;
+  QToolButton* btnActivityOutline_ = nullptr;
+  QToolButton* btnActivityIncludes_ = nullptr;
+  SymbolOutlineWidget* symbolOutline_ = nullptr;
+  IncludeGraphWidget* includeGraph_ = nullptr;
+  QTabWidget* bottomTabs_ = nullptr;
+  ProblemsPanelWidget* problemsPanel_ = nullptr;
+  ReferencesPanelWidget* referencesPanel_ = nullptr;
+  QLineEdit* nativeFilterEdit_ = nullptr;
+  QLabel* nativePreviewLabel_ = nullptr;
   bool runAfterCompile_ = false;
   QString compilingFile_;
   QElapsedTimer compileTimer_;
@@ -210,13 +250,13 @@ class MainWindow: public QMainWindow {
 
  private:
   struct suggestions_s {
-    QString const* Name;
+    QString Name;
     int Rank;
 
     bool operator<(suggestions_s const& right) const {
       if (Rank == right.Rank) {
         // Sort alphabetically.
-        return Name->compare(*right.Name) < 0;
+        return Name.compare(right.Name) < 0;
       } else {
         // Sort by inverse rank (lowest, potentially negative, first).
         return Rank < right.Rank;
@@ -241,8 +281,10 @@ class MainWindow: public QMainWindow {
   QHash<QString, predictions_s> predictions_;
   QVector<suggestions_s> suggestions_;
   QStringList memberSuggestions_;
-  QListWidget* popup_ = nullptr;
-  QLabel* paramHint_ = nullptr;
+  QPointer<QListWidget> popup_;
+  QPointer<QLabel> paramHint_;
+  QTimer* codeIndexTimer_ = nullptr;
+  QStringList pendingNativeFiles_;
   QString inlineSuggestionFull_;
   bool dotCompletionActive_ = false;
   int dotReplaceStart_ = -1;

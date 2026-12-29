@@ -74,11 +74,11 @@ SyntaxHighlighter::SyntaxHighlighter(QObject *parent)
     "defined", "delete", "destructor", "do", "else", "enum",
     "exit", "extends", "false", "final", "for", "foreach",
     "foreign", "forward", "global", "goto", "hook", "if",
-    "inline", "namespace", "native", "new", "null", "operator",
-    "private", "ptask", "public", "repeat", "return", "sizeof",
-    "sleep", "state", "static", "stock", "stop", "super",
-    "switch", "tagof", "task", "this", "timer", "true",
-    "using", "while", "yield"
+    "implements", "inline", "interface", "namespace", "native", "new",
+    "null", "operator", "override", "private", "ptask", "public",
+    "repeat", "return", "sizeof", "sleep", "state", "static",
+    "stock", "stop", "super", "switch", "tagof", "task",
+    "this", "timer", "true", "using", "virtual", "while", "yield"
   };
 
   // Strict types & ownership annotations from modified Pawn compiler.

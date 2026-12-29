@@ -379,6 +379,10 @@
     <addaction name="actionFindNext"/>
     <addaction name="actionSearchProject"/>
     <addaction name="separator"/>
+    <addaction name="actionCommandPalette"/>
+    <addaction name="actionGoToSymbol"/>
+    <addaction name="actionGoToDefinition"/>
+    <addaction name="actionFindReferences"/>
     <addaction name="actionGoToLine"/>
     <addaction name="actionDupsel"/>
     <addaction name="actionDupline"/>
@@ -716,6 +720,50 @@
    </property>
    <property name="shortcut">
     <string>Ctrl+G</string>
+   </property>
+  </action>
+  <action name="actionCommandPalette">
+   <property name="text">
+    <string>Command Palette...</string>
+   </property>
+   <property name="toolTip">
+    <string>Search and execute IDE commands</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Shift+P</string>
+   </property>
+  </action>
+  <action name="actionGoToDefinition">
+   <property name="text">
+    <string>Go to Definition</string>
+   </property>
+   <property name="toolTip">
+    <string>Navigate to the declaration of the symbol under the cursor</string>
+   </property>
+   <property name="shortcut">
+    <string>F12</string>
+   </property>
+  </action>
+  <action name="actionFindReferences">
+   <property name="text">
+    <string>Find References</string>
+   </property>
+   <property name="toolTip">
+    <string>Find all references to the symbol under the cursor</string>
+   </property>
+   <property name="shortcut">
+    <string>Shift+F12</string>
+   </property>
+  </action>
+  <action name="actionGoToSymbol">
+   <property name="text">
+    <string>Go to Symbol in File...</string>
+   </property>
+   <property name="toolTip">
+    <string>Filter and navigate symbols in the current file</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+T</string>
    </property>
   </action>
   <action name="actionDelline">

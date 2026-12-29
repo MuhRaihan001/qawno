@@ -14,6 +14,8 @@
 // along with qawno. If not, see <http://www.gnu.org/licenses/>.
 
 #include <QHash>
+#include <QHelpEvent>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
@@ -22,6 +24,7 @@
 #include <QTextEdit>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QToolTip>
 
 #include "EditorWidget.h"
 #include "SyntaxHighlighter.h"
@@ -156,7 +159,7 @@ EditorWidget::EditorWidget(QWidget *parent)
   connect(this, SIGNAL(textChanged()), SLOT(onTextChangedForDiagnostics()));
 
   diagTimer_.setSingleShot(true);
-  diagTimer_.setInterval(260);
+  diagTimer_.setInterval(450);
   connect(&diagTimer_, &QTimer::timeout, this, &EditorWidget::runRealtimeSyntaxCheck);
 
   highlightCurrentLine();
@@ -345,7 +348,73 @@ void EditorWidget::clearCompilerDiagnostics() {
 
 void EditorWidget::setKnownSymbols(const QSet<QString> &symbols) {
   knownSymbols_ = symbols;
-  runRealtimeSyntaxCheck();
+  if (isVisible()) {
+    diagTimer_.start();
+  }
+}
+
+void EditorWidget::setHoverProvider(std::function<QString(const QString &symbol)> provider) {
+  hoverProvider_ = std::move(provider);
+}
+
+static QString extractSymbolAtCursor(const QTextCursor &cur) {
+  QString line = cur.block().text();
+  int col = cur.positionInBlock();
+  if (col < 0 || col > line.length()) return QString();
+  auto isSym = [](QChar c) { return c.isLetterOrNumber() || c == '_' || c == '@'; };
+  if (col == line.length() || !isSym(line[col])) {
+    if (col > 0 && isSym(line[col - 1])) {
+      --col;
+    } else {
+      return QString();
+    }
+  }
+  int start = col;
+  while (start > 0 && isSym(line[start - 1])) --start;
+  int end = col;
+  while (end < line.length() && isSym(line[end])) ++end;
+  QString word = line.mid(start, end - start);
+  if (word.isEmpty() || word[0].isDigit()) return QString();
+  return word;
+}
+
+QString EditorWidget::symbolUnderCursor() const {
+  return extractSymbolAtCursor(textCursor());
+}
+
+QString EditorWidget::symbolAtPosition(const QPoint &viewportPos) const {
+  QTextCursor cur = cursorForPosition(viewportPos);
+  return extractSymbolAtCursor(cur);
+}
+
+void EditorWidget::mousePressEvent(QMouseEvent *event) {
+  if (event->button() == Qt::LeftButton && (event->modifiers() & Qt::ControlModifier)) {
+    QString sym = symbolAtPosition(event->pos());
+    if (!sym.isEmpty()) {
+      emit goToDefinitionRequested(sym);
+      event->accept();
+      return;
+    }
+  }
+  QPlainTextEdit::mousePressEvent(event);
+}
+
+bool EditorWidget::viewportEvent(QEvent *event) {
+  if (event->type() == QEvent::ToolTip && hoverProvider_) {
+    QHelpEvent *helpEvent = static_cast<QHelpEvent *>(event);
+    QString sym = symbolAtPosition(helpEvent->pos());
+    if (!sym.isEmpty()) {
+      QString html = hoverProvider_(sym);
+      if (!html.isEmpty()) {
+        QToolTip::showText(helpEvent->globalPos(), html, this);
+        return true;
+      }
+    }
+    QToolTip::hideText();
+    event->ignore();
+    return true;
+  }
+  return QPlainTextEdit::viewportEvent(event);
 }
 
 void EditorWidget::rebuildDiagnostics() {
@@ -369,7 +438,15 @@ void EditorWidget::rebuildDiagnostics() {
 }
 
 void EditorWidget::runRealtimeSyntaxCheck() {
+  if (!isVisible()) {
+    return;
+  }
   realtimeDiagnostics_.clear();
+  if (blockCount() > 8000) {
+    // Avoid blocking UI thread on extremely large files.
+    rebuildDiagnostics();
+    return;
+  }
 
   struct OpenDelim {
     QChar ch;
@@ -419,7 +496,7 @@ void EditorWidget::runRealtimeSyntaxCheck() {
         fileDeclaredSymbols.insert(pIt.next().captured(1));
       }
     }
-    static const QRegularExpression declVarRe("\\b(?:new|static|const|class|namespace|enum)\\s+(?:\\[\\]\\s*)?(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)");
+    static const QRegularExpression declVarRe("\\b(?:new|static|const|class|interface|namespace|enum)\\s+(?:\\[\\]\\s*)?(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)");
     QRegularExpressionMatchIterator dvIt = declVarRe.globalMatch(fullDoc);
     while (dvIt.hasNext()) {
       fileDeclaredSymbols.insert(dvIt.next().captured(1));
@@ -458,7 +535,8 @@ void EditorWidget::runRealtimeSyntaxCheck() {
     "return", "break", "continue", "goto", "new", "static", "const", "stock",
     "public", "forward", "native", "enum", "sizeof", "tagof", "defined", "assert",
     "state", "sleep", "exit", "operator", "char", "true", "false", "null",
-    "class", "extends", "constructor", "destructor", "private", "this", "super",
+    "class", "interface", "extends", "implements", "virtual", "override",
+    "constructor", "destructor", "private", "this", "super",
     "delete", "namespace", "using", "__inline", "__emit", "__addressof", "__nameof",
     "int", "float", "bool", "string", "json", "any", "void", "Float",
     "owned", "borrowed", "mut", "move", "clone", "make", "append", "len", "cap", "copy",
@@ -594,8 +672,8 @@ void EditorWidget::runRealtimeSyntaxCheck() {
   static const QRegularExpression ctrlMissingParenRe("^\\s*(if|while|for|switch)\\s+([^(\\s][^;{\\r\\n]*)");
   static const QRegularExpression globalBorrowedRe("^\\s*(?:new|static)\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*\\s*<\\s*borrowed\\b");
   static const QRegularExpression returnBorrowedRe("\\)\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*\\s*<\\s*borrowed\\b");
-  static const QRegularExpression classDeclRe("^\\s*class\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+([A-Za-z_@][A-Za-z0-9_@]*))?");
-  static const QRegularExpression funcDeclRe("^\\s*(?:(?:stock|public|static|private|__inline)\\s+)*(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\([^)]*\\)(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*))?");
+  static const QRegularExpression classDeclRe("^\\s*class\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+([A-Za-z_@][A-Za-z0-9_@]*))?(?:\\s+implements\\s+[A-Za-z_@][A-Za-z0-9_@,\\s]*)?");
+  static const QRegularExpression funcDeclRe("^\\s*(?:(?:stock|public|static|private|virtual|override|__inline)\\s+)*(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\([^)]*\\)(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*))?");
   static const QRegularExpression loopStartRe("^\\s*(?:for|foreach|while|do)\\b");
   static const QRegularExpression switchStartRe("^\\s*switch\\b");
   static const QRegularExpression emptyCtrlSemiRe("^\\s*(?:if|while|for)\\s*\\([^)]*\\)\\s*;\\s*$");
@@ -1006,7 +1084,7 @@ void EditorWidget::runRealtimeSyntaxCheck() {
 
       // 13. Check use-after-move (error 300) and use-after-delete (error 305).
       if (!lineHasDiag && scopes.size() > 1) {
-        QRegularExpression identRe("\\b([A-Za-z_@][A-Za-z0-9_@]*)\\b");
+        static const QRegularExpression identRe("\\b([A-Za-z_@][A-Za-z0-9_@]*)\\b");
         QRegularExpressionMatchIterator idIt = identRe.globalMatch(codeOnly);
         while (idIt.hasNext()) {
           QRegularExpressionMatch im = idIt.next();

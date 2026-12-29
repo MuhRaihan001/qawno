@@ -89,7 +89,13 @@ class EditorWidget: public QPlainTextEdit {
   void setCompilerDiagnostics(const QVector<Diagnostic> &diagnostics);
   void clearCompilerDiagnostics();
   void setKnownSymbols(const QSet<QString> &symbols);
+  void setHoverProvider(std::function<QString(const QString &symbol)> provider);
+  QString symbolUnderCursor() const;
+  QString symbolAtPosition(const QPoint &viewportPos) const;
   void runRealtimeSyntaxCheck();
+
+ signals:
+  void goToDefinitionRequested(const QString &symbol);
 
  public slots:
   void jumpToLine(long line);
@@ -98,6 +104,8 @@ class EditorWidget: public QPlainTextEdit {
   void paintEvent(QPaintEvent *event) override;
   void resizeEvent(QResizeEvent *event) override;
   void keyPressEvent(QKeyEvent *event) override;
+  void mousePressEvent(QMouseEvent *event) override;
+  bool viewportEvent(QEvent *event) override;
 
  private slots:
   void highlightCurrentLine();
@@ -129,6 +137,7 @@ class EditorWidget: public QPlainTextEdit {
   QVector<Diagnostic> compilerDiagnostics_;
   QVector<Diagnostic> allDiagnostics_;
   QSet<QString> knownSymbols_;
+  std::function<QString(const QString &symbol)> hoverProvider_;
 };
 
 #endif // EDITORWIDGET_H

@@ -41,6 +41,7 @@ configure_file(qawno.h.in qawno.h @ONLY)
 
 set(HEADERS
   src/AboutDialog.h
+  src/CommandPaletteDialog.h
   src/Compiler.h
   src/CompilerSettingsDialog.h
   src/ServerSettingsDialog.h
@@ -48,20 +49,26 @@ set(HEADERS
   src/FindDialog.h
   src/GitPanelWidget.h
   src/GoToDialog.h
+  src/IncludeGraphWidget.h
   src/MainWindow.h
   src/OutputWidget.h
+  src/PawnIntelligence.h
+  src/ProblemsPanelWidget.h
   src/ProjectExplorerWidget.h
   src/QuickOpenDialog.h
+  src/ReferencesPanelWidget.h
   src/ReplaceDialog.h
   src/SearchPanelWidget.h
   src/Server.h
   src/StatusBar.h
+  src/SymbolOutlineWidget.h
   src/SyntaxHighlighter.h
   src/Theme.h
 )
 
 set(SOURCES
   src/AboutDialog.cpp
+  src/CommandPaletteDialog.cpp
   src/Compiler.cpp
   src/CompilerSettingsDialog.cpp
   src/ServerSettingsDialog.cpp
@@ -69,15 +76,20 @@ set(SOURCES
   src/FindDialog.cpp
   src/GitPanelWidget.cpp
   src/GoToDialog.cpp
+  src/IncludeGraphWidget.cpp
   src/main.cpp
   src/MainWindow.cpp
   src/OutputWidget.cpp
+  src/PawnIntelligence.cpp
+  src/ProblemsPanelWidget.cpp
   src/ProjectExplorerWidget.cpp
   src/QuickOpenDialog.cpp
+  src/ReferencesPanelWidget.cpp
   src/ReplaceDialog.cpp
   src/SearchPanelWidget.cpp
   src/Server.cpp
   src/StatusBar.cpp
+  src/SymbolOutlineWidget.cpp
   src/SyntaxHighlighter.cpp
   src/Theme.cpp
   qawno.rc

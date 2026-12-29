@@ -38,6 +38,7 @@
 #include <QTimer>
 
 #include "AboutDialog.h"
+#include "CommandPaletteDialog.h"
 #include "Compiler.h"
 #include "CompilerSettingsDialog.h"
 #include "ServerSettingsDialog.h"
@@ -45,13 +46,17 @@
 #include "FindDialog.h"
 #include "GitPanelWidget.h"
 #include "GoToDialog.h"
+#include "IncludeGraphWidget.h"
 #include "MainWindow.h"
 #include "OutputWidget.h"
+#include "ProblemsPanelWidget.h"
 #include "ProjectExplorerWidget.h"
 #include "QuickOpenDialog.h"
+#include "ReferencesPanelWidget.h"
 #include "ReplaceDialog.h"
 #include "SearchPanelWidget.h"
 #include "StatusBar.h"
+#include "SymbolOutlineWidget.h"
 
 #include "ui_MainWindow.h"
 
@@ -65,6 +70,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
   ui_->setupUi(this);
   ui_->tabWidget->setTabsClosable(true);
+  setupIntelligencePanels();
 
   setStatusBar(new StatusBar(this));
 
@@ -217,13 +223,54 @@ MainWindow::MainWindow(QWidget *parent)
 
     // Load natives and code index on next event-loop tick so editor is already interactive.
     QTimer::singleShot(30, this, [this]() {
+      syncCompilerIncludeDirs();
       loadNativeList();
       rebuildCodeIndex();
+      refreshIntelligenceForCurrentFile(true);
+
+      // Index native .inc files into PawnIntelligence in tiny non-blocking chunks (5 files / tick)
+      // so startup remains instantaneous and never freezes the UI.
+      QStringList incDirs;
+      incDirs << QDir(QCoreApplication::applicationDirPath()).filePath("include")
+              << QDir("./include").absolutePath();
+      QSet<QString> seen;
+      for (const QString& d : incDirs) {
+        QDir dir(d, "*.inc", QDir::IgnoreCase, QDir::Files | QDir::Readable);
+        for (const QFileInfo& fi : dir.entryInfoList()) {
+          QString key = PawnIntelligence::normalizePathKey(fi.absoluteFilePath());
+          if (!seen.contains(key)) {
+            seen.insert(key);
+            pendingNativeFiles_.append(fi.absoluteFilePath());
+          }
+        }
+      }
+      if (!pendingNativeFiles_.isEmpty()) {
+        QTimer* chunkTimer = new QTimer(this);
+        chunkTimer->setInterval(15);
+        connect(chunkTimer, &QTimer::timeout, this, [this, chunkTimer]() {
+          int batch = 0;
+          while (!pendingNativeFiles_.isEmpty() && batch < 4) {
+            intelligence_.indexSingleFileIfNeeded(pendingNativeFiles_.takeFirst());
+            ++batch;
+          }
+          if (pendingNativeFiles_.isEmpty()) {
+            chunkTimer->stop();
+            chunkTimer->deleteLater();
+          }
+        });
+        chunkTimer->start();
+      }
     });
   });
 }
 
 MainWindow::~MainWindow() {
+  if (QApplication::instance()) {
+    QApplication::instance()->removeEventFilter(this);
+  }
+  hidePopup();
+  hideParamHint();
+
   QSettings settings;
 
   settings.setValue("Maximized", isMaximized());
@@ -269,10 +316,10 @@ MainWindow::~MainWindow() {
 
 QString MainWindow::deprototype(QString func) {
   // Strip out some tags - `Float:function()` and `{Float, _}:...` style.
-  QRegularExpression ret("^\\s*[a-zA-Z0-9_@]+\\s*:\\s*");
-  QRegularExpression brackets("\\s*\\[[^\\]]*\\]\\s*");
-  QRegularExpression defval("\\s*=\\s*[^(),]*(\\([^)]+\\))?");
-  QRegularExpression trailing(",?\\s*[a-zA-Z0-9_@]+\\s*:\\s*\\.\\.\\.|,?\\s*\\{[a-zA-Z0-9_@, ]+\\}\\s*:\\s*\\.\\.\\.");
+  static const QRegularExpression ret("^\\s*[a-zA-Z0-9_@]+\\s*:\\s*");
+  static const QRegularExpression brackets("\\s*\\[[^\\]]*\\]\\s*");
+  static const QRegularExpression defval("\\s*=\\s*[^(),]*(\\([^)]+\\))?");
+  static const QRegularExpression trailing(",?\\s*[a-zA-Z0-9_@]+\\s*:\\s*\\.\\.\\.|,?\\s*\\{[a-zA-Z0-9_@, ]+\\}\\s*:\\s*\\.\\.\\.");
   return func.replace("const ", "").replace("&", "").replace(ret, "").replace(trailing, "").replace(brackets, "").replace(defval, "");
 }
 
@@ -411,6 +458,26 @@ void MainWindow::itemDoubleClicked(QListWidgetItem* item) {
 
 void MainWindow::itemClicked(QListWidgetItem* item) {
   statusBar()->showMessage(item->data(Qt::ToolTipRole).toString());
+  if (nativePreviewLabel_ && item) {
+    QString name = item->text().trimmed();
+    QVector<PawnSymbol> defs = intelligence_.findDefinitions(name);
+    if (!defs.isEmpty()) {
+      const PawnSymbol& sym = defs.first();
+      QString info = sym.signature;
+      if (!sym.docComment.isEmpty()) {
+        info += "\n" + sym.docComment.section('\n', 0, 1);
+      }
+      if (!sym.filePath.isEmpty()) {
+        info += QString("\n%1:%2").arg(QFileInfo(sym.filePath).fileName()).arg(sym.line);
+      }
+      nativePreviewLabel_->setText(info);
+      nativePreviewLabel_->setToolTip(info);
+    } else {
+      QString tip = item->data(Qt::ToolTipRole).toString();
+      nativePreviewLabel_->setText(tip);
+      nativePreviewLabel_->setToolTip(tip);
+    }
+  }
 }
 
 void MainWindow::currentChanged(int index) {
@@ -427,6 +494,9 @@ void MainWindow::currentChanged(int index) {
     }
   }
   updateTitle();
+  if (!initializing_) {
+    refreshIntelligenceForCurrentFile(false);
+  }
 }
 
 void MainWindow::tabCloseRequested(int index) {
@@ -449,7 +519,9 @@ void MainWindow::currentRowChanged(int index) {
     int line = cursor.blockNumber() + 1;
     int column = cursor.columnNumber() + 1;
     int selected = cursor.selectionEnd() - cursor.selectionStart();
-    dynamic_cast<StatusBar*>(statusBar())->setCursorPosition(line, column, selected);
+    if (auto* sb = qobject_cast<StatusBar*>(statusBar())) {
+    sb->setCursorPosition(line, column, selected);
+  }
     statusBar()->showMessage("");
   } else {
     statusBar()->showMessage(ui_->functions->currentItem()->data(Qt::ToolTipRole).toString());
@@ -613,14 +685,23 @@ void MainWindow::updateParameterHint() {
     return;
   }
 
-  QString text = editor->toPlainText();
-  int pos = cursor.selectionStart();
-  if (pos <= 0 || pos > text.length()) {
+  // Extract only a local ~500-char window before cursor (avoid copying the entire document on every cursor move!).
+  int globalPos = cursor.selectionStart();
+  if (globalPos <= 0) {
+    return;
+  }
+  int windowStart = qMax(0, globalPos - 500);
+  QTextCursor winCur = cursor;
+  winCur.setPosition(windowStart, QTextCursor::MoveAnchor);
+  winCur.setPosition(globalPos, QTextCursor::KeepAnchor);
+  QString text = winCur.selectedText().replace(QChar::ParagraphSeparator, '\n');
+  int pos = text.length();
+  if (pos <= 0) {
     return;
   }
 
   // Scan backwards up to 500 chars to find the enclosing '(' and count active parameter commas.
-  int limit = qMax(0, pos - 500);
+  int limit = 0;
   int parenDepth = 0;
   int bracketDepth = 0;
   int braceDepth = 0;
@@ -686,6 +767,15 @@ void MainWindow::updateParameterHint() {
     return;
   }
 
+  // Skip control keywords immediately (never trigger lookup on if/for/while/switch/return/etc.).
+  static const QSet<QString> ctrlKeywords = {
+    "if", "else", "for", "foreach", "while", "do", "switch", "return",
+    "sizeof", "tagof", "defined", "assert", "sleep", "exit", "state", "case"
+  };
+  if (ctrlKeywords.contains(funcName)) {
+    return;
+  }
+
   // Don't show parameter hint on function definitions themselves (e.g. `stock showData(...)`).
   int preStart = nameStart;
   while (preStart > 0 && text[preStart - 1].isSpace()) {
@@ -724,10 +814,6 @@ void MainWindow::updateParameterHint() {
   }
 
   QString sig = lookupSignature(funcName, receiverChain, text, dotPos);
-  if (sig.isEmpty()) {
-    rebuildCodeIndex();
-    sig = lookupSignature(funcName, receiverChain, text, dotPos);
-  }
   if (sig.isEmpty()) {
     return;
   }
@@ -805,7 +891,8 @@ void MainWindow::onPopupItemActivated(QListWidgetItem* item) {
 
 void MainWindow::seedModernPawnSymbols() {
   static const QStringList modernSymbols = {
-    "class", "extends", "constructor", "destructor", "private", "public",
+    "class", "interface", "extends", "implements", "virtual", "override",
+    "constructor", "destructor", "private", "public",
     "this", "super", "delete", "namespace", "using", "__inline",
     "int", "float", "bool", "string", "json", "any", "void", "null",
     "owned", "borrowed", "mut", "move", "clone",
@@ -1037,8 +1124,49 @@ void MainWindow::indexEnvContent(const QString& content, const QString& prefix) 
 }
 
 void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QString& baseFilePath) {
-  // 1. Parse class declarations: class Name [extends Parent] { ... }
-  QRegularExpression classRe("\\bclass\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+([A-Za-z_@][A-Za-z0-9_@]*))?\\s*\\{");
+  // 1a. Parse interface declarations: interface Name [extends Base1, Base2] { Method(...): Ret; }
+  static const QRegularExpression ifaceRe("\\binterface\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+([A-Za-z_@][A-Za-z0-9_@,\\s]*))?\\s*\\{");
+  QRegularExpressionMatchIterator ifaceIt = ifaceRe.globalMatch(text);
+  while (ifaceIt.hasNext()) {
+    QRegularExpressionMatch m = ifaceIt.next();
+    QString ifaceName = m.captured(1);
+    QString basesStr = m.captured(2).trimmed();
+    if (fromInclude) {
+      includedSymbols_.insert(ifaceName);
+    }
+    if (!basesStr.isEmpty()) {
+      QString firstBase = basesStr.split(',', Qt::SkipEmptyParts).first().trimmed();
+      if (!firstBase.isEmpty()) {
+        classParents_.insert(ifaceName, firstBase);
+      }
+    }
+    classMembers_[ifaceName]; // ensure entry exists for type completion & dot access
+
+    int openPos = m.capturedEnd() - 1;
+    int closePos = findMatchingBrace(text, openPos);
+    if (closePos < 0) continue;
+    QString body = text.mid(openPos + 1, closePos - openPos - 1);
+
+    static const QRegularExpression ifaceMethodRe("(?:^|[;\\n])\\s*(?:virtual\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)\\s*(?::\\s*([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?))?\\s*;");
+    QRegularExpressionMatchIterator imIt = ifaceMethodRe.globalMatch(body);
+    while (imIt.hasNext()) {
+      QRegularExpressionMatch mm = imIt.next();
+      QString methodName = mm.captured(1);
+      QString params = mm.captured(2).simplified();
+      QString retType = mm.captured(3).simplified();
+      MemberInfo info;
+      info.name = methodName;
+      info.type = retType;
+      info.signature = retType.isEmpty()
+        ? QString("%1(%2)").arg(methodName, params)
+        : QString("%1(%2): %3").arg(methodName, params, retType);
+      info.isMethod = true;
+      classMembers_[ifaceName].insert(methodName, info);
+    }
+  }
+
+  // 1b. Parse class declarations: class Name [extends Parent] [implements I1, I2] { ... }
+  static const QRegularExpression classRe("\\bclass\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+([A-Za-z_@][A-Za-z0-9_@]*))?(?:\\s+implements\\s+[A-Za-z_@][A-Za-z0-9_@,\\s]*)?\\s*\\{");
   QRegularExpressionMatchIterator classIt = classRe.globalMatch(text);
   while (classIt.hasNext()) {
     QRegularExpressionMatch m = classIt.next();
@@ -1085,8 +1213,8 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
       }
     }
 
-    // Methods inside class.
-    QRegularExpression methodRe("(?:^|[;}\\n])\\s*(?:public\\s+|private\\s+|static\\s+|stock\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)\\s*(?::\\s*([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?))?\\s*\\{");
+    // Methods inside class (including virtual / override modifiers).
+    static const QRegularExpression methodRe("(?:^|[;}\\n])\\s*(?:(?:public|private|static|stock|virtual|override)\\s+)*([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)\\s*(?::\\s*([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?))?\\s*\\{");
     QRegularExpressionMatchIterator methIt = methodRe.globalMatch(topLevel);
     while (methIt.hasNext()) {
       QRegularExpressionMatch mm = methIt.next();
@@ -1730,7 +1858,7 @@ void MainWindow::syncKnownSymbolsToEditors() {
 }
 
 QString MainWindow::findEnclosingClass(const QString& text, int pos) const {
-  QRegularExpression classRe("\\bclass\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+[A-Za-z_@][A-Za-z0-9_@]*)?\\s*\\{");
+  static const QRegularExpression classRe("\\bclass\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+[A-Za-z_@][A-Za-z0-9_@]*)?(?:\\s+implements\\s+[A-Za-z_@][A-Za-z0-9_@,\\s]*)?\\s*\\{");
   QRegularExpressionMatchIterator it = classRe.globalMatch(text);
   QString enclosing;
   while (it.hasNext()) {
@@ -1792,10 +1920,15 @@ QStringList MainWindow::resolveDotMembers(const QString& text, int dotPos) {
 
   QSet<QString> results;
 
-  // 1. Resolve OOP class type across the chain (including `this` and `extends`).
+  // 1. Resolve OOP class type across the chain (including `this`, `super`, `extends`, and `interface`).
   QString currentType;
   if (parts[0] == "this") {
     currentType = findEnclosingClass(text, dotPos);
+  } else if (parts[0] == "super") {
+    QString enc = findEnclosingClass(text, dotPos);
+    if (!enc.isEmpty()) {
+      currentType = classParents_.value(enc);
+    }
   } else if (varTypes_.contains(parts[0])) {
     currentType = varTypes_.value(parts[0]);
   } else if (classMembers_.contains(parts[0])) {
@@ -2046,7 +2179,8 @@ void MainWindow::startWord() {
   // Initialise.
   wordStart_ = -1;
   wordEnd_ = -1;
-  // We are typing or clicked somewhere new.  Save the extents of the current symbol.
+  // We are typing or clicked somewhere new. Save the extents of the current symbol
+  // using only the current line (avoids copying the entire document on every cursor move!).
   EditorWidget* editor = getCurrentEditor();
   if (!editor) {
     return;
@@ -2055,47 +2189,52 @@ void MainWindow::startWord() {
   if (cursor.hasSelection()) {
     return;
   }
-  int start = cursor.selectionStart();
-  int end = start;
-  QString text = editor->toPlainText();
-  QChar const* data = text.constData();
-  int len = 0;
-  while (start) {
-    QChar ch = data[--start];
-    // Test if the current character is a valid symbol character.
+  QTextBlock block = cursor.block();
+  QString lineText = block.text();
+  int blockPos = block.position();
+  int col = cursor.positionInBlock();
+  if (col < 0 || col > lineText.length()) {
+    return;
+  }
+
+  int start = col;
+  int end = col;
+  const QChar* data = lineText.constData();
+  int lineLen = lineText.length();
+  while (start > 0) {
+    QChar ch = data[start - 1];
     if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '@') {
-      ++len;
+      --start;
     } else {
-      ++start;
       break;
     }
   }
-  while (end < text.length()) {
-    QChar ch = data[end++];
-    // Test if the current character is a valid symbol character.
+  while (end < lineLen) {
+    QChar ch = data[end];
     if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '@') {
-      ++len;
+      ++end;
     } else {
-      --end;
       break;
     }
+  }
+  if (start >= lineLen || start == end) {
+    return;
   }
   QChar ch = data[start];
-  // Test if the first character is a valid initial symbol character (i.e. not a number).
   if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || ch == '@') {
-    // Yes.
-    wordStart_ = start;
-    wordEnd_ = end;
-    // Save the current word at this position so that when we edit it we can adjust the predictions list.
-    initialWord_ = QString(data + start, end - start);
+    wordStart_ = blockPos + start;
+    wordEnd_ = blockPos + end;
+    initialWord_ = lineText.mid(start, end - start);
   } else if ((ch >= '0' && ch <= '9')) {
-    // It is a number, which is like a symbol in many ways, but without auto-predict.
-    wordStart_ = start;
+    wordStart_ = blockPos + start;
   }
 }
 
 void MainWindow::on_editor_textChanged() {
   updateTitle();
+  if (!initializing_ && intelligenceTimer_) {
+    intelligenceTimer_->start();
+  }
 
   // Called when the current text changes, every time.  We may need to debounce this a little bit
   // because we are going to be scanning through a long list of strings every keypress otherwise.
@@ -2131,7 +2270,7 @@ void MainWindow::on_editor_textChanged() {
   QString lineUpToCursor = currentLine.left(colInLine);
 
   if (currentLine.contains("#include") || currentLine.contains("#tryinclude")) {
-    QRegularExpression incPromptRe("^\\s*#(?:try)?include\\s*([\"<])([^\"<>]*)$");
+    static const QRegularExpression incPromptRe("^\\s*#(?:try)?include\\s*([\"<])([^\"<>]*)$");
     QRegularExpressionMatch incMatch = incPromptRe.match(lineUpToCursor);
     if (incMatch.hasMatch()) {
       bool isAngled = (incMatch.captured(1) == "<");
@@ -2147,12 +2286,12 @@ void MainWindow::on_editor_textChanged() {
       }
       return;
     }
-    rebuildCodeIndex();
+    if (codeIndexTimer_) codeIndexTimer_->start();
   }
 
   // Check for Ownership annotation completion after type + '<' (e.g. `json<`, `Report<`).
-  {
-    QRegularExpression ownRe(":\\s*[A-Za-z_@][A-Za-z0-9_@]*\\s*<([A-Za-z_, ]*)$");
+  if (lineUpToCursor.contains('<')) {
+    static const QRegularExpression ownRe(":\\s*[A-Za-z_@][A-Za-z0-9_@]*\\s*<([A-Za-z_, ]*)$");
     QRegularExpressionMatch ownMatch = ownRe.match(lineUpToCursor);
     if (ownMatch.hasMatch()) {
       QString typedOwn = ownMatch.captured(1).trimmed();
@@ -2176,8 +2315,8 @@ void MainWindow::on_editor_textChanged() {
   }
 
   // Check for Type recommendation box after ':' (function/forward/public return types & var/param/field types).
-  {
-    QRegularExpression typeAfterColonRe("^(.*?)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)?$");
+  if (lineUpToCursor.contains(':')) {
+    static const QRegularExpression typeAfterColonRe("^(.*?)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)?$");
     QRegularExpressionMatch typeMatch = typeAfterColonRe.match(lineUpToCursor);
     if (typeMatch.hasMatch()) {
       QString beforeColon = typeMatch.captured(1);
@@ -2187,23 +2326,20 @@ void MainWindow::on_editor_textChanged() {
         bool isReturnType = beforeColon.endsWith(')');
         bool isVarOrParamType = false;
         if (!isReturnType) {
-          // Match `new name:`, `static name:`, `const name:`, `public name:`, `private name:`,
-          // or parameter inside `(` like `forward foo(name:` or `stock bar(a: int, name:`.
-          QRegularExpression declPrefixRe("(?:^|[;(,])\\s*(?:(?:new|static|const|public|private)\\s+)?[A-Za-z_@][A-Za-z0-9_@]*$");
+          static const QRegularExpression declPrefixRe("(?:^|[;(,])\\s*(?:(?:new|static|const|public|private)\\s+)?[A-Za-z_@][A-Za-z0-9_@]*$");
           if (declPrefixRe.match(beforeColon).hasMatch()) {
-            // Exclude `case X:` and `default:` and JSON object keys inside `{ ... }`.
             QString trimmedBefore = beforeColon.trimmed();
             bool isCaseOrDefault = trimmedBefore.startsWith("case ") || trimmedBefore == "default";
             int lastOpenParen = beforeColon.lastIndexOf('(');
             int lastCloseParen = beforeColon.lastIndexOf(')');
             bool insideParens = (lastOpenParen > lastCloseParen);
-            bool hasDeclKeyword = QRegularExpression("\\b(?:new|static|const|public|private)\\s+[A-Za-z_@][A-Za-z0-9_@]*$").match(beforeColon).hasMatch();
+            static const QRegularExpression hasDeclKwRe("\\b(?:new|static|const|public|private)\\s+[A-Za-z_@][A-Za-z0-9_@]*$");
+            bool hasDeclKeyword = hasDeclKwRe.match(beforeColon).hasMatch();
             isVarOrParamType = !isCaseOrDefault && (insideParens || hasDeclKeyword);
           }
         }
 
         if (isReturnType || isVarOrParamType) {
-          rebuildCodeIndex();
           QStringList allTypes = resolveTypeCompletions(isReturnType);
           QStringList filtered;
           for (const QString& t : allTypes) {
@@ -2240,7 +2376,7 @@ void MainWindow::on_editor_textChanged() {
   bool isNamespaceContext = (memberStart >= 2 && data[memberStart - 1] == ':' && data[memberStart - 2] == ':');
 
   if (isDotContext || isNamespaceContext) {
-    rebuildCodeIndex();
+    if (codeIndexTimer_) codeIndexTimer_->start();
     QString prefix = text.mid(memberStart, pos - memberStart);
     QStringList allMembers = isDotContext
       ? resolveDotMembers(text, memberStart - 1)
@@ -2328,13 +2464,13 @@ void MainWindow::on_editor_textChanged() {
       }
       if (name.startsWith(typedWord, Qt::CaseInsensitive)) {
         // Strongly prioritize exact prefix matches (VSCode-style inline recommendations).
-        suggestions_.push_back({ &name, -10000 - it.value().Count - it.value().Rank + matchLen });
+        suggestions_.push_back({ name, -10000 - it.value().Count - it.value().Rank + matchLen });
       } else if (searchLen >= 3) {
         for (int i = wordStart_, j = 0; j != matchLen; ++j) {
           if (name[j].toUpper() == data[i].toUpper()) {
             ++i;
             if (i == pos) {
-              suggestions_.push_back({ &name, j - it.value().Count - it.value().Rank });
+              suggestions_.push_back({ name, j - it.value().Count - it.value().Rank });
               break;
             }
           }
@@ -2352,13 +2488,13 @@ void MainWindow::on_editor_textChanged() {
         continue;
       }
       if (name.startsWith(typedWord, Qt::CaseInsensitive)) {
-        suggestions_.push_back({ &name, -10000 - 1 + matchLen });
+        suggestions_.push_back({ name, -10000 - 1 + matchLen });
       } else if (searchLen >= 3) {
         for (int i = wordStart_, j = 0; j != matchLen; ++j) {
           if (name[j].toUpper() == data[i].toUpper()) {
             ++i;
             if (i == pos) {
-              suggestions_.push_back({ &name, j });
+              suggestions_.push_back({ name, j });
               break;
             }
           }
@@ -2367,7 +2503,7 @@ void MainWindow::on_editor_textChanged() {
     }
     if (suggestions_.size()) {
       std::sort(suggestions_.begin(), suggestions_.end());
-      QString const& topName = *suggestions_.first().Name;
+      QString const& topName = suggestions_.first().Name;
       inlineSuggestionFull_ = topName;
 
       // Show inline ghost text if top match starts with typed prefix.
@@ -2384,9 +2520,18 @@ void MainWindow::on_editor_textChanged() {
         int maxWidth = 180;
         QFontMetrics fm(popup_->font());
         for (int k = 0; k < limit; ++k) {
-          QString const& symName = *suggestions_[k].Name;
+          QString const& symName = suggestions_[k].Name;
           QString sig = lookupSignature(symName);
-          QString display = sig.isEmpty() ? symName : sig;
+          QString kindTag;
+          PawnSymbolKind kind;
+          QString intelSig;
+          if (intelligence_.firstSymbolInfo(symName, kind, intelSig)) {
+            kindTag = QString("[%1] ").arg(PawnSymbol::kindShortTag(kind));
+            if (sig.isEmpty() && !intelSig.isEmpty()) {
+              sig = intelSig;
+            }
+          }
+          QString display = kindTag + (sig.isEmpty() ? symName : sig);
           QListWidgetItem* item = new QListWidgetItem(display, popup_);
           item->setData(Qt::UserRole, symName);
           maxWidth = qMax(maxWidth, fm.horizontalAdvance(display) + 28);
@@ -2784,6 +2929,8 @@ void MainWindow::openFolder(const QString& dirPath) {
   }
 
   QString cleanPath = QDir::cleanPath(info.absoluteFilePath());
+  intelligence_.setProjectRoot(cleanPath);
+  syncCompilerIncludeDirs();
   ui_->projectExplorer->setRootPath(cleanPath);
   ui_->searchPanel->setRootPath(cleanPath);
   ui_->gitPanel->setRootPath(cleanPath);
@@ -2800,6 +2947,7 @@ void MainWindow::openFolder(const QString& dirPath) {
   }
   if (!initializing_) {
     rebuildCodeIndex();
+    refreshIntelligenceForCurrentFile(true);
   }
 }
 
@@ -2824,7 +2972,7 @@ static QPixmap drawActivityPixmap(int kind, const QColor& color) {
     // Search: magnifying glass
     p.drawEllipse(QPointF(9.5, 9.5), 5.5, 5.5);
     p.drawLine(QPointF(13.8, 13.8), QPointF(18.5, 18.5));
-  } else {
+  } else if (kind == 2) {
     // Git: branch graph
     p.drawEllipse(QPointF(6.5, 5.5), 2.2, 2.2);
     p.drawEllipse(QPointF(6.5, 16.5), 2.2, 2.2);
@@ -2832,6 +2980,21 @@ static QPixmap drawActivityPixmap(int kind, const QColor& color) {
     p.drawLine(QPointF(6.5, 7.8), QPointF(6.5, 14.2));
     p.drawLine(QPointF(15.5, 11.2), QPointF(15.5, 13.0));
     p.drawLine(QPointF(15.5, 13.0), QPointF(6.5, 14.2));
+  } else if (kind == 3) {
+    // Symbol Outline: structured list lines
+    p.drawLine(QPointF(4, 6), QPointF(18, 6));
+    p.drawLine(QPointF(7, 11), QPointF(18, 11));
+    p.drawLine(QPointF(7, 16), QPointF(16, 16));
+    p.drawEllipse(QPointF(4.5, 11), 1.0, 1.0);
+    p.drawEllipse(QPointF(4.5, 16), 1.0, 1.0);
+  } else {
+    // Includes / Dependency Graph: connected hierarchy nodes
+    p.drawRect(QRectF(4, 4, 5, 4));
+    p.drawRect(QRectF(13, 9, 5, 4));
+    p.drawRect(QRectF(13, 15, 5, 4));
+    p.drawLine(QPointF(6.5, 8), QPointF(6.5, 17));
+    p.drawLine(QPointF(6.5, 11), QPointF(13, 11));
+    p.drawLine(QPointF(6.5, 17), QPointF(13, 17));
   }
   return pix;
 }
@@ -2867,6 +3030,14 @@ void MainWindow::updateActivityBarTheme(AppTheme theme) {
   ui_->btnActivityExplorer->setIconSize(QSize(20, 20));
   ui_->btnActivitySearch->setIconSize(QSize(20, 20));
   ui_->btnActivityGit->setIconSize(QSize(20, 20));
+  if (btnActivityOutline_) {
+    btnActivityOutline_->setIcon(makeActivityIcon(3, offColor, onColor));
+    btnActivityOutline_->setIconSize(QSize(20, 20));
+  }
+  if (btnActivityIncludes_) {
+    btnActivityIncludes_->setIcon(makeActivityIcon(4, offColor, onColor));
+    btnActivityIncludes_->setIconSize(QSize(20, 20));
+  }
 
   ui_->activityBar->setStyleSheet(Theme::activityBarStyleSheet(theme));
 }
@@ -2881,6 +3052,8 @@ void MainWindow::showSidebarPage(int pageIndex, bool toggleIfActive) {
     ui_->btnActivityExplorer->setChecked(false);
     ui_->btnActivitySearch->setChecked(false);
     ui_->btnActivityGit->setChecked(false);
+    if (btnActivityOutline_) btnActivityOutline_->setChecked(false);
+    if (btnActivityIncludes_) btnActivityIncludes_->setChecked(false);
     return;
   }
 
@@ -2890,6 +3063,8 @@ void MainWindow::showSidebarPage(int pageIndex, bool toggleIfActive) {
   ui_->btnActivityExplorer->setChecked(pageIndex == 0);
   ui_->btnActivitySearch->setChecked(pageIndex == 1);
   ui_->btnActivityGit->setChecked(pageIndex == 2);
+  if (btnActivityOutline_) btnActivityOutline_->setChecked(pageIndex == 3);
+  if (btnActivityIncludes_) btnActivityIncludes_->setChecked(pageIndex == 4);
 
   QList<int> sizes = ui_->divider->sizes();
   if (sizes.size() >= 2 && sizes[0] == 0) {
@@ -2908,6 +3083,10 @@ void MainWindow::showSidebarPage(int pageIndex, bool toggleIfActive) {
     ui_->searchPanel->focusSearchInput(selected);
   } else if (pageIndex == 2) {
     ui_->gitPanel->refresh();
+  } else if (pageIndex == 3) {
+    refreshIntelligenceForCurrentFile(false);
+  } else if (pageIndex == 4) {
+    refreshIncludeGraph();
   }
 }
 
@@ -2921,6 +3100,14 @@ void MainWindow::onActivitySearchClicked() {
 
 void MainWindow::onActivityGitClicked() {
   showSidebarPage(2, true);
+}
+
+void MainWindow::onActivityOutlineClicked() {
+  showSidebarPage(3, true);
+}
+
+void MainWindow::onActivityIncludesClicked() {
+  showSidebarPage(4, true);
 }
 
 void MainWindow::on_actionSearchProject_triggered() {
@@ -2974,6 +3161,7 @@ void MainWindow::onExplorerFileOpened(const QString& filePath) {
 }
 
 void MainWindow::onExplorerFileRenamed(const QString& oldPath, const QString& newPath) {
+  intelligence_.renameFile(oldPath, newPath);
   QString cleanOld = QDir::cleanPath(QFileInfo(oldPath).absoluteFilePath());
   QString cleanNew = QDir::cleanPath(QFileInfo(newPath).absoluteFilePath());
   QString oldPrefix = cleanOld + "/";
@@ -3002,6 +3190,7 @@ void MainWindow::onExplorerFileRenamed(const QString& oldPath, const QString& ne
 }
 
 void MainWindow::onExplorerFileDeleted(const QString& filePath) {
+  intelligence_.removeFile(filePath);
   QString cleanDeleted = QDir::cleanPath(QFileInfo(filePath).absoluteFilePath());
   QString deletedPrefix = cleanDeleted + "/";
 
@@ -3341,15 +3530,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
       break;
     case Qt::Key_Tab:
       if (static_cast<QKeyEvent*>(event)->modifiers() & Qt::ControlModifier) {
-        // Tab switcher forwards.
-        if (ui_->actionMRU->isChecked()) {
-          ++mruIndex_;
-          if (mruIndex_ == count) {
-            mruIndex_ = 0;
+        if (count > 0) {
+          // Tab switcher forwards.
+          if (ui_->actionMRU->isChecked() && mru_.size() >= count) {
+            ++mruIndex_;
+            if (mruIndex_ >= count) {
+              mruIndex_ = 0;
+            }
+            int mruPos = count - 1 - mruIndex_;
+            if (mruPos >= 0 && mruPos < mru_.size()) {
+              ui_->tabWidget->setCurrentIndex(mru_[mruPos]);
+            }
+          } else {
+            ui_->tabWidget->setCurrentIndex((getCurrentIndex() + 1) % count);
           }
-          ui_->tabWidget->setCurrentIndex(mru_[count - 1 - mruIndex_]);
-        } else {
-          ui_->tabWidget->setCurrentIndex((getCurrentIndex() + 1) % count);
         }
         // Stop propagation.
         return true;
@@ -3451,15 +3645,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
       break;
     case Qt::Key_Backtab:
       if (static_cast<QKeyEvent*>(event)->modifiers() & Qt::ControlModifier) {
-        // Tab switcher backwards.
-        if (ui_->actionMRU->isChecked()) {
-          --mruIndex_;
-          if (mruIndex_ == -1) {
-            mruIndex_ = count - 1;
+        if (count > 0) {
+          // Tab switcher backwards.
+          if (ui_->actionMRU->isChecked() && mru_.size() >= count) {
+            --mruIndex_;
+            if (mruIndex_ < 0) {
+              mruIndex_ = count - 1;
+            }
+            int mruPos = count - 1 - mruIndex_;
+            if (mruPos >= 0 && mruPos < mru_.size()) {
+              ui_->tabWidget->setCurrentIndex(mru_[mruPos]);
+            }
+          } else {
+            ui_->tabWidget->setCurrentIndex((getCurrentIndex() - 1 + count) % count);
           }
-          ui_->tabWidget->setCurrentIndex(mru_[count - 1 - mruIndex_]);
-        } else {
-          ui_->tabWidget->setCurrentIndex((getCurrentIndex() - 1 + count) % count);
         }
         // Stop propagation.
         return true;
@@ -3895,6 +4094,10 @@ void MainWindow::applyTheme(AppTheme theme) {
   ui_->searchPanel->setTheme(theme);
   ui_->gitPanel->setTheme(theme);
   ui_->output->setTheme(theme);
+  if (symbolOutline_) symbolOutline_->setTheme(theme);
+  if (includeGraph_) includeGraph_->setTheme(theme);
+  if (problemsPanel_) problemsPanel_->setTheme(theme);
+  if (referencesPanel_) referencesPanel_->setTheme(theme);
   updateActivityBarTheme(theme);
   updateOutputPanelTheme(theme);
 }
@@ -4175,7 +4378,16 @@ void MainWindow::onCompileFinished(int exitCode, QProcess::ExitStatus exitStatus
   }
 
   double secs = compileTimer_.elapsed() / 1000.0;
-  applyCompilerDiagnosticsFromOutput(ui_->output->toPlainText());
+  QString fullOut = ui_->output->toPlainText();
+  applyCompilerDiagnosticsFromOutput(fullOut);
+  if (problemsPanel_) {
+    QString baseDir = compilingFile_.isEmpty() ? QString() : QFileInfo(compilingFile_).absolutePath();
+    QVector<PawnProblem> probs = PawnIntelligence::parseCompilerOutput(fullOut, baseDir);
+    problemsPanel_->setProblems(probs);
+    if (bottomTabs_) {
+      bottomTabs_->setTabText(1, probs.isEmpty() ? tr("Problems") : tr("Problems (%1)").arg(probs.size()));
+    }
+  }
   if (exitStatus == QProcess::NormalExit && exitCode == 0) {
     statusBar()->showMessage(tr("Compiled successfully in %1s").arg(secs, 0, 'f', 2), 5000);
     if (runAfterCompile_) {
@@ -4335,7 +4547,9 @@ void MainWindow::on_editor_cursorPositionChanged() {
   int line = cursor.blockNumber() + 1;
   int column = cursor.columnNumber() + 1;
   int selected = cursor.selectionEnd() - cursor.selectionStart();
-  dynamic_cast<StatusBar*>(statusBar())->setCursorPosition(line, column, selected);
+  if (auto* sb = qobject_cast<StatusBar*>(statusBar())) {
+    sb->setCursorPosition(line, column, selected);
+  }
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
@@ -4369,17 +4583,19 @@ void MainWindow::dropEvent(QDropEvent *event) {
 
 const QString& MainWindow::getCurrentName() const {
   static QString none = "";
-  if (fileNames_.isEmpty()) {
+  int idx = getCurrentIndex();
+  if (idx < 0 || idx >= fileNames_.size()) {
     return none;
   }
-  return fileNames_[getCurrentIndex()];
+  return fileNames_[idx];
 }
 
 EditorWidget* MainWindow::getCurrentEditor() const {
-  if (editors_.isEmpty()) {
-    return 0;
+  int idx = getCurrentIndex();
+  if (idx < 0 || idx >= editors_.size()) {
+    return nullptr;
   }
-  return editors_[getCurrentIndex()];
+  return editors_[idx];
 }
 
 int MainWindow::getCurrentIndex() const {
@@ -4507,6 +4723,11 @@ void MainWindow::createTab(const QString& title, const QString& tooltip) {
   ui_->tabWidget->setTabText(idx, title);
   ui_->tabWidget->setTabToolTip(idx, tooltip);
   editor->setTheme(currentTheme_);
+  editor->setHoverProvider([this](const QString& sym) {
+    return hoverHtmlForSymbol(sym);
+  });
+  connect(editor, &EditorWidget::goToDefinitionRequested,
+          this, &MainWindow::goToDefinitionForSymbol);
   editors_.push_back(editor);
   editor->focusWidget();
   connect(editor, SIGNAL(textChanged()), SLOT(on_editor_textChanged()));
@@ -4515,3 +4736,412 @@ void MainWindow::createTab(const QString& title, const QString& tooltip) {
   editor->setFocus(Qt::OtherFocusReason);
 }
 
+
+// ============================================================================
+// PAWN Intelligence, Command Palette, Outline, Includes, Problems & References
+// ============================================================================
+
+void MainWindow::setupIntelligencePanels() {
+  // 1. Debounced incremental intelligence & code-index timers (never block typing).
+  intelligenceTimer_ = new QTimer(this);
+  intelligenceTimer_->setSingleShot(true);
+  intelligenceTimer_->setInterval(450);
+  connect(intelligenceTimer_, &QTimer::timeout,
+          this, &MainWindow::onIntelligenceDebounceTimeout);
+
+  codeIndexTimer_ = new QTimer(this);
+  codeIndexTimer_->setSingleShot(true);
+  codeIndexTimer_->setInterval(700);
+  connect(codeIndexTimer_, &QTimer::timeout,
+          this, &MainWindow::rebuildCodeIndex);
+
+  // 2. Add Symbol Outline & Include Dependencies buttons to the Activity Bar.
+  auto makeActBtn = [this](const QString& tip) -> QToolButton* {
+    QToolButton* btn = new QToolButton(ui_->activityBar);
+    btn->setMinimumSize(44, 40);
+    btn->setToolTip(tip);
+    btn->setCheckable(true);
+    btn->setAutoRaise(true);
+    return btn;
+  };
+  btnActivityOutline_ = makeActBtn(tr("Symbol Outline (Ctrl+T)"));
+  btnActivityIncludes_ = makeActBtn(tr("Include Dependencies & Manager"));
+  ui_->activityBarLayout->insertWidget(3, btnActivityOutline_);
+  ui_->activityBarLayout->insertWidget(4, btnActivityIncludes_);
+  connect(btnActivityOutline_, &QToolButton::clicked, this, &MainWindow::onActivityOutlineClicked);
+  connect(btnActivityIncludes_, &QToolButton::clicked, this, &MainWindow::onActivityIncludesClicked);
+
+  // 3. Add Symbol Outline & Include Graph widgets to sidebarStack.
+  symbolOutline_ = new SymbolOutlineWidget(ui_->sidebarStack);
+  includeGraph_ = new IncludeGraphWidget(ui_->sidebarStack);
+  ui_->sidebarStack->addWidget(symbolOutline_); // index 3
+  ui_->sidebarStack->addWidget(includeGraph_);  // index 4
+
+  connect(symbolOutline_, &SymbolOutlineWidget::symbolActivated,
+          this, [this](const QString& filePath, int line) {
+    if (!filePath.isEmpty()) {
+      jumpToLine(filePath, line);
+    } else if (EditorWidget* ed = getCurrentEditor()) {
+      ed->jumpToLine(line);
+      ed->setFocus(Qt::OtherFocusReason);
+    }
+  });
+  connect(includeGraph_, &IncludeGraphWidget::fileOpenRequested,
+          this, [this](const QString& filePath, int line) {
+    jumpToLine(filePath, line);
+  });
+  connect(includeGraph_, &IncludeGraphWidget::refreshRequested,
+          this, &MainWindow::refreshIncludeGraph);
+
+  // 4. Upgrade bottom output container to tabbed panel: Output | Problems | References.
+  bottomTabs_ = new QTabWidget(ui_->outputContainer);
+  bottomTabs_->setDocumentMode(true);
+  ui_->outputLayout->removeWidget(ui_->output);
+  problemsPanel_ = new ProblemsPanelWidget(bottomTabs_);
+  referencesPanel_ = new ReferencesPanelWidget(bottomTabs_);
+
+  bottomTabs_->addTab(ui_->output, tr("Output"));
+  bottomTabs_->addTab(problemsPanel_, tr("Problems"));
+  bottomTabs_->addTab(referencesPanel_, tr("References"));
+  ui_->outputLayout->addWidget(bottomTabs_, 1);
+
+  connect(problemsPanel_, &ProblemsPanelWidget::problemActivated,
+          this, [this](const QString& filePath, int line) {
+    jumpToLine(filePath, line);
+  });
+  connect(referencesPanel_, &ReferencesPanelWidget::referenceActivated,
+          this, [this](const QString& filePath, int line) {
+    jumpToLine(filePath, line);
+  });
+
+  // 5. Enhance the right-side Native Browser with search filter, preview, and context menu.
+  QWidget* nativeContainer = new QWidget(ui_->divider);
+  QVBoxLayout* nativeLayout = new QVBoxLayout(nativeContainer);
+  nativeLayout->setContentsMargins(0, 0, 0, 0);
+  nativeLayout->setSpacing(0);
+
+  nativeFilterEdit_ = new QLineEdit(nativeContainer);
+  nativeFilterEdit_->setPlaceholderText(tr("Filter natives..."));
+  nativeFilterEdit_->setClearButtonEnabled(true);
+
+  nativePreviewLabel_ = new QLabel(nativeContainer);
+  nativePreviewLabel_->setWordWrap(true);
+  nativePreviewLabel_->setMargin(6);
+  nativePreviewLabel_->setMaximumHeight(72);
+  nativePreviewLabel_->setText(tr("Select a native to inspect signature & source."));
+
+  int fnIndex = ui_->divider->indexOf(ui_->functions);
+  ui_->functions->setParent(nativeContainer);
+  ui_->functions->setContextMenuPolicy(Qt::CustomContextMenu);
+  nativeLayout->addWidget(nativeFilterEdit_);
+  nativeLayout->addWidget(ui_->functions, 1);
+  nativeLayout->addWidget(nativePreviewLabel_);
+  ui_->divider->insertWidget(fnIndex >= 0 ? fnIndex : 2, nativeContainer);
+
+  connect(nativeFilterEdit_, &QLineEdit::textChanged,
+          this, &MainWindow::onNativeFilterChanged);
+  connect(ui_->functions, &QListWidget::customContextMenuRequested,
+          this, &MainWindow::onNativeContextMenu);
+}
+
+void MainWindow::syncCompilerIncludeDirs() {
+  Compiler compiler;
+  QStringList dirs;
+  QString qDir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
+  for (const QString& opt : compiler.options()) {
+    QString clean = opt.trimmed();
+    if (clean.startsWith('"') && clean.endsWith('"') && clean.length() >= 2) {
+      clean = clean.mid(1, clean.length() - 2);
+    }
+    if (clean.startsWith("-i", Qt::CaseInsensitive) && clean.length() > 2) {
+      QString path = clean.mid(2);
+      path.replace("%q", qDir);
+      if (!path.contains('%') && QDir(path).exists()) {
+        dirs.append(path);
+      }
+    }
+  }
+  intelligence_.setExtraIncludeDirs(dirs);
+}
+
+void MainWindow::onIntelligenceDebounceTimeout() {
+  refreshIntelligenceForCurrentFile(false);
+}
+
+void MainWindow::refreshIntelligenceForCurrentFile(bool includeRecursive) {
+  EditorWidget* editor = getCurrentEditor();
+  int idx = getCurrentIndex();
+  if (!editor || idx < 0 || idx >= fileNames_.count()) {
+    if (symbolOutline_) symbolOutline_->clearSymbols();
+    return;
+  }
+
+  QString filePath = fileNames_[idx];
+  QString keyPath = filePath.isEmpty() ? QString("__unsaved_%1.pwn").arg(idx) : filePath;
+  QString content = editor->toPlainText();
+
+  if (includeRecursive && !filePath.isEmpty()) {
+    intelligence_.indexIncludesRecursive(filePath, content, 4);
+  } else {
+    intelligence_.updateFile(keyPath, content);
+  }
+
+  if (symbolOutline_) {
+    symbolOutline_->setSymbols(filePath, intelligence_.symbolsInFile(keyPath));
+  }
+  if (includeGraph_ && ui_->sidebarStack->isVisible() && ui_->sidebarStack->currentIndex() == 4) {
+    refreshIncludeGraph();
+  }
+}
+
+void MainWindow::refreshIncludeGraph() {
+  if (!includeGraph_) return;
+  EditorWidget* editor = getCurrentEditor();
+  int idx = getCurrentIndex();
+  QString filePath = (idx >= 0 && idx < fileNames_.count()) ? fileNames_[idx] : QString();
+  QString content = editor ? editor->toPlainText() : QString();
+
+  syncCompilerIncludeDirs();
+  if (!filePath.isEmpty()) {
+    intelligence_.updateFile(filePath, content);
+  }
+
+  PawnIncludeNode root = intelligence_.buildIncludeGraph(filePath, content);
+  QStringList dirs = intelligence_.configuredIncludeDirs(filePath);
+  QStringList unused = intelligence_.findPossiblyUnusedIncludes(filePath, content);
+  includeGraph_->updateView(root, dirs, unused);
+}
+
+void MainWindow::showBottomTab(int tabIndex) {
+  showOutputPanel();
+  if (bottomTabs_ && tabIndex >= 0 && tabIndex < bottomTabs_->count()) {
+    bottomTabs_->setCurrentIndex(tabIndex);
+  }
+}
+
+QString MainWindow::hoverHtmlForSymbol(const QString& symbolName) {
+  if (symbolName.isEmpty()) return QString();
+  int idx = getCurrentIndex();
+  QString curFile = (idx >= 0 && idx < fileNames_.count()) ? fileNames_[idx] : QString();
+  QVector<PawnSymbol> defs = intelligence_.findDefinitions(symbolName, curFile);
+  if (defs.isEmpty()) {
+    // Fallback to known native signatures if not yet indexed from disk
+    QString natSig = nativeSignatures_.value(symbolName);
+    if (!natSig.isEmpty()) {
+      PawnSymbol sym;
+      sym.name = symbolName;
+      sym.kind = PawnSymbolKind::Native;
+      sym.signature = "native " + natSig;
+      return PawnIntelligence::formatHoverHtml(sym, Theme::isDark(currentTheme_),
+                                               currentTheme_ == AppTheme::QawnoModern);
+    }
+    return QString();
+  }
+  return PawnIntelligence::formatHoverHtml(defs.first(), Theme::isDark(currentTheme_),
+                                           currentTheme_ == AppTheme::QawnoModern);
+}
+
+void MainWindow::goToDefinitionForSymbol(const QString& symbolName) {
+  if (symbolName.isEmpty()) return;
+  refreshIntelligenceForCurrentFile(true);
+
+  int idx = getCurrentIndex();
+  QString curFile = (idx >= 0 && idx < fileNames_.count()) ? fileNames_[idx] : QString();
+  QVector<PawnSymbol> defs = intelligence_.findDefinitions(symbolName, curFile);
+
+  if (defs.isEmpty()) {
+    statusBar()->showMessage(tr("No definition found for '%1'.").arg(symbolName), 3000);
+    return;
+  }
+
+  auto navigateTo = [this](const PawnSymbol& sym) {
+    if (sym.filePath.isEmpty() || sym.filePath.startsWith("__unsaved_")) {
+      if (EditorWidget* ed = getCurrentEditor()) {
+        ed->jumpToLine(sym.line);
+        ed->setFocus(Qt::OtherFocusReason);
+      }
+    } else {
+      jumpToLine(sym.filePath, sym.line);
+    }
+    if (EditorWidget* ed = getCurrentEditor()) {
+      QTextCursor c = ed->textCursor();
+      c.movePosition(QTextCursor::StartOfBlock);
+      c.movePosition(QTextCursor::Right, QTextCursor::MoveAnchor, sym.column);
+      c.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, sym.name.length());
+      ed->setTextCursor(c);
+      ed->centerCursor();
+    }
+  };
+
+  if (defs.size() == 1) {
+    navigateTo(defs.first());
+    return;
+  }
+
+  // Multiple definitions (e.g. forward + implementation): show a quick menu
+  QMenu menu(this);
+  for (const PawnSymbol& sym : defs) {
+    QString label = QString("[%1] %2 — %3:%4")
+      .arg(PawnSymbol::kindShortTag(sym.kind),
+           sym.signature.isEmpty() ? sym.name : sym.signature,
+           QFileInfo(sym.filePath).fileName())
+      .arg(sym.line);
+    QAction* act = menu.addAction(label);
+    connect(act, &QAction::triggered, this, [navigateTo, sym]() {
+      navigateTo(sym);
+    });
+  }
+  if (EditorWidget* ed = getCurrentEditor()) {
+    QPoint p = ed->viewport()->mapToGlobal(ed->cursorRect().bottomLeft());
+    menu.exec(p);
+  } else {
+    menu.exec(QCursor::pos());
+  }
+}
+
+void MainWindow::on_actionGoToDefinition_triggered() {
+  EditorWidget* ed = getCurrentEditor();
+  if (!ed) return;
+  QString sym = ed->symbolUnderCursor();
+  if (sym.isEmpty()) {
+    statusBar()->showMessage(tr("Place cursor on a symbol to go to definition."), 2500);
+    return;
+  }
+  goToDefinitionForSymbol(sym);
+}
+
+void MainWindow::on_actionFindReferences_triggered() {
+  EditorWidget* ed = getCurrentEditor();
+  if (!ed) return;
+  QString sym = ed->symbolUnderCursor();
+  if (sym.isEmpty()) {
+    statusBar()->showMessage(tr("Place cursor on a symbol to find references."), 2500);
+    return;
+  }
+
+  refreshIntelligenceForCurrentFile(true);
+
+  // Include unsaved open editor buffers so references reflect live edits.
+  QHash<QString, QString> openBuffers;
+  for (int i = 0; i < editors_.count() && i < fileNames_.count(); ++i) {
+    if (editors_[i] && !fileNames_[i].isEmpty()) {
+      openBuffers.insert(fileNames_[i], editors_[i]->toPlainText());
+    }
+  }
+
+  QVector<PawnReference> refs = intelligence_.findReferences(sym, openBuffers);
+  if (referencesPanel_) {
+    referencesPanel_->setReferences(sym, refs);
+    if (bottomTabs_) {
+      bottomTabs_->setTabText(2, tr("References (%1)").arg(refs.size()));
+    }
+    showBottomTab(2);
+  }
+}
+
+void MainWindow::on_actionGoToSymbol_triggered() {
+  showSidebarPage(3, false);
+  if (symbolOutline_) {
+    symbolOutline_->focusFilter();
+  }
+}
+
+void MainWindow::on_actionCommandPalette_triggered() {
+  if (!commandPalette_) {
+    commandPalette_ = new CommandPaletteDialog(this);
+  }
+
+  QVector<CommandPaletteDialog::CommandEntry> cmds;
+  auto addAction = [&cmds](const QString& cat, QAction* act) {
+    if (!act) return;
+    QString title = act->text().remove('&');
+    cmds.append({ title, cat, act->shortcut().toString(QKeySequence::NativeText), act, nullptr });
+  };
+
+  addAction("Build", ui_->actionCompile);
+  addAction("Build", ui_->actionCompileRun);
+  addAction("Build", ui_->actionRun);
+  addAction("Build", ui_->actionNextErr);
+  addAction("Build", ui_->actionMark);
+
+  addAction("File", ui_->actionQuickOpen);
+  addAction("File", ui_->actionOpen);
+  addAction("File", ui_->actionOpenFolder);
+  addAction("File", ui_->actionCloseFolder);
+  addAction("File", ui_->actionSave);
+  addAction("File", ui_->actionSaveAs);
+  addAction("File", ui_->actionSaveAll);
+  addAction("File", ui_->actionNewGM);
+  addAction("File", ui_->actionNewFS);
+  addAction("File", ui_->actionNewInc);
+  addAction("File", ui_->actionNewBlank);
+  addAction("File", ui_->actionClose);
+
+  addAction("Navigation", ui_->actionGoToDefinition);
+  addAction("Navigation", ui_->actionFindReferences);
+  addAction("Navigation", ui_->actionGoToSymbol);
+  addAction("Navigation", ui_->actionGoToLine);
+  addAction("Navigation", ui_->actionFind);
+  addAction("Navigation", ui_->actionSearchProject);
+
+  addAction("View", ui_->actionToggleExplorer);
+  addAction("View", ui_->actionToggleGit);
+  addAction("View", ui_->actionToggleOutput);
+  cmds.append({ tr("Show Symbol Outline"), "View", "Ctrl+T", nullptr, [this]() { showSidebarPage(3, false); } });
+  cmds.append({ tr("Show Include Dependencies"), "View", "", nullptr, [this]() { showSidebarPage(4, false); } });
+  cmds.append({ tr("Show Problems Panel"), "View", "", nullptr, [this]() { showBottomTab(1); } });
+  cmds.append({ tr("Show References Panel"), "View", "", nullptr, [this]() { showBottomTab(2); } });
+
+  addAction("Theme", ui_->actionThemeNativeLight);
+  addAction("Theme", ui_->actionThemeNativeDark);
+  addAction("Theme", ui_->actionThemeModern);
+
+  addAction("Settings", ui_->actionCompiler);
+  addAction("Settings", ui_->actionServer);
+  addAction("Settings", ui_->actionEditorFont);
+  addAction("Settings", ui_->actionOutputFont);
+  addAction("Settings", ui_->actionMRU);
+
+  addAction("Edit", ui_->actionComment);
+  addAction("Edit", ui_->actionDupline);
+  addAction("Edit", ui_->actionDelline);
+  addAction("Edit", ui_->actionColours);
+
+  commandPalette_->openWithCommands(cmds, currentTheme_);
+}
+
+void MainWindow::onNativeFilterChanged(const QString& text) {
+  QString q = text.trimmed().toLower();
+  for (int i = 0; i < ui_->functions->count(); ++i) {
+    QListWidgetItem* item = ui_->functions->item(i);
+    if (!item) continue;
+    bool isHeading = !(item->flags() & Qt::ItemIsSelectable);
+    if (q.isEmpty()) {
+      item->setHidden(false);
+    } else if (isHeading) {
+      item->setHidden(true);
+    } else {
+      bool match = item->text().toLower().contains(q) ||
+                   item->data(Qt::ToolTipRole).toString().toLower().contains(q);
+      item->setHidden(!match);
+    }
+  }
+}
+
+void MainWindow::onNativeContextMenu(const QPoint& pos) {
+  QListWidgetItem* item = ui_->functions->itemAt(pos);
+  if (!item || !(item->flags() & Qt::ItemIsSelectable)) {
+    return;
+  }
+
+  QMenu menu(this);
+  QAction* insertAct = menu.addAction(tr("Insert Native Call"));
+  QAction* gotoAct = menu.addAction(tr("Go to Declaration"));
+
+  QAction* chosen = menu.exec(ui_->functions->viewport()->mapToGlobal(pos));
+  if (chosen == insertAct) {
+    itemDoubleClicked(item);
+  } else if (chosen == gotoAct) {
+    goToDefinitionForSymbol(item->text().trimmed());
+  }
+}
