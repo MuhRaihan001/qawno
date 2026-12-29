@@ -159,41 +159,14 @@ void SearchPanelWidget::focusSearchInput(const QString &initialQuery) {
   searchInput_->selectAll();
 }
 
+void SearchPanelWidget::setTheme(AppTheme theme) {
+  theme_ = theme;
+  darkMode_ = Theme::isDark(theme);
+  setStyleSheet(Theme::searchPanelStyleSheet(theme));
+}
+
 void SearchPanelWidget::toggleDarkMode(bool darkMode) {
-  darkMode_ = darkMode;
-  if (darkMode) {
-    setStyleSheet(
-      "SearchPanelWidget { background-color: #21252B; color: #CCCCCC; }"
-      "#searchHeader { background-color: #21252B; border-bottom: 1px solid #181A1F; }"
-      "#searchHeader QLabel { color: #BBBBBB; }"
-      "QLabel { color: #9DA5B4; }"
-      "QLineEdit { background-color: #1D1F23; color: #E0E0E0; border: 1px solid #3A3F4B; padding: 3px 6px; border-radius: 2px; }"
-      "QLineEdit:focus { border: 1px solid #007ACC; }"
-      "QToolButton { color: #CCCCCC; background: transparent; border: 1px solid transparent; padding: 2px 4px; border-radius: 3px; }"
-      "QToolButton:hover { background-color: #2C313A; }"
-      "QToolButton:checked { background-color: #2C5282; color: #FFFFFF; border: 1px solid #3B82F6; }"
-      "QTreeWidget { background-color: #21252B; color: #CCCCCC; border: none; outline: 0; }"
-      "QTreeWidget::item { padding: 2px 0px; }"
-      "QTreeWidget::item:hover { background-color: #2C313A; }"
-      "QTreeWidget::item:selected { background-color: #324054; color: #FFFFFF; }"
-    );
-  } else {
-    setStyleSheet(
-      "SearchPanelWidget { background-color: #F3F3F3; color: #333333; }"
-      "#searchHeader { background-color: #F3F3F3; border-bottom: 1px solid #E0E0E0; }"
-      "#searchHeader QLabel { color: #444444; }"
-      "QLabel { color: #555555; }"
-      "QLineEdit { background-color: #FFFFFF; color: #222222; border: 1px solid #CCCCCC; padding: 3px 6px; border-radius: 2px; }"
-      "QLineEdit:focus { border: 1px solid #007ACC; }"
-      "QToolButton { color: #333333; background: transparent; border: 1px solid transparent; padding: 2px 4px; border-radius: 3px; }"
-      "QToolButton:hover { background-color: #E0E0E0; }"
-      "QToolButton:checked { background-color: #CCE8FF; color: #000000; border: 1px solid #007ACC; }"
-      "QTreeWidget { background-color: #F3F3F3; color: #333333; border: none; outline: 0; }"
-      "QTreeWidget::item { padding: 2px 0px; }"
-      "QTreeWidget::item:hover { background-color: #E8E8E8; }"
-      "QTreeWidget::item:selected { background-color: #CCE8FF; color: #000000; }"
-    );
-  }
+  setTheme(darkMode ? AppTheme::NativeDark : AppTheme::NativeLight);
 }
 
 void SearchPanelWidget::clearSearch() {

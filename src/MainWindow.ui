@@ -407,8 +407,16 @@
      <addaction name="actionEditorFont"/>
      <addaction name="actionOutputFont"/>
     </widget>
+    <widget class="QMenu" name="menuTheme">
+     <property name="title">
+      <string>&amp;Theme</string>
+     </property>
+     <addaction name="actionThemeNativeLight"/>
+     <addaction name="actionThemeNativeDark"/>
+     <addaction name="actionThemeModern"/>
+    </widget>
     <addaction name="menuFont"/>
-    <addaction name="actionDarkMode"/>
+    <addaction name="menuTheme"/>
     <addaction name="actionMRU"/>
     <addaction name="actionToggleExplorer"/>
     <addaction name="actionToggleGit"/>
@@ -765,12 +773,37 @@
     <string>Ctrl+M</string>
    </property>
   </action>
-  <action name="actionDarkMode">
+  <action name="actionThemeNativeLight">
    <property name="checkable">
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Dark Mode</string>
+    <string>Native Light</string>
+   </property>
+   <property name="toolTip">
+    <string>Use the classic Qawno Light theme</string>
+   </property>
+  </action>
+  <action name="actionThemeNativeDark">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Native Dark</string>
+   </property>
+   <property name="toolTip">
+    <string>Use the classic Qawno Dark theme</string>
+   </property>
+  </action>
+  <action name="actionThemeModern">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Qawno Modern</string>
+   </property>
+   <property name="toolTip">
+    <string>Use the minimalist Linux-inspired Qawno Modern theme</string>
    </property>
   </action>
   <action name="actionMRU">

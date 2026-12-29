@@ -22,6 +22,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include "Theme.h"
+
 class QuickOpenDialog : public QDialog {
   Q_OBJECT
 
@@ -31,7 +33,7 @@ class QuickOpenDialog : public QDialog {
 
   void openForProject(const QString &rootPath,
                       const QStringList &recentFiles,
-                      bool darkMode);
+                      AppTheme theme);
 
  signals:
   void fileSelected(const QString &filePath, int lineNumber);
@@ -53,7 +55,7 @@ class QuickOpenDialog : public QDialog {
     bool isRecent = false;
   };
 
-  void applyTheme(bool darkMode);
+  void applyTheme(AppTheme theme);
   void collectFiles(const QString &rootPath, const QStringList &recentFiles);
   void updateList(const QString &rawQuery);
   static int fuzzyScore(const QString &query, const FileEntry &entry);
@@ -63,6 +65,7 @@ class QuickOpenDialog : public QDialog {
   QLineEdit *searchEdit_;
   QListWidget *resultsList_;
   QVector<FileEntry> entries_;
+  AppTheme theme_ = AppTheme::NativeLight;
   bool darkMode_ = false;
   int pendingLine_ = -1;
 };

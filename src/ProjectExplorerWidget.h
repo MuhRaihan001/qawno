@@ -24,6 +24,8 @@
 #include <QTreeView>
 #include <QWidget>
 
+#include "Theme.h"
+
 class ProjectExplorerWidget : public QWidget {
   Q_OBJECT
 
@@ -37,6 +39,7 @@ class ProjectExplorerWidget : public QWidget {
   bool hasOpenFolder() const;
 
   void selectFile(const QString &filePath);
+  void setTheme(AppTheme theme);
   void toggleDarkMode(bool darkMode);
 
  public slots:
@@ -85,6 +88,7 @@ class ProjectExplorerWidget : public QWidget {
   QFileSystemModel *model_;
 
   QString rootPath_;
+  AppTheme theme_ = AppTheme::NativeLight;
   bool darkMode_ = false;
 };
 

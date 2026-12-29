@@ -180,49 +180,46 @@ void GitPanelWidget::setRootPath(const QString &path) {
   }
 }
 
-void GitPanelWidget::toggleDarkMode(bool darkMode) {
-  darkMode_ = darkMode;
-  if (darkMode) {
-    setStyleSheet(
-      "GitPanelWidget { background-color: #21252B; color: #CCCCCC; }"
-      "#gitHeader { background-color: #21252B; border-bottom: 1px solid #181A1F; }"
-      "#gitHeader QLabel { color: #BBBBBB; }"
-      "#branchButton { background-color: #2C5282; color: #FFFFFF; border: none; padding: 2px 7px; border-radius: 3px; font-size: 11px; }"
-      "#branchButton:hover { background-color: #35639E; }"
-      "QLabel { color: #BBBBBB; }"
-      "QPlainTextEdit { background-color: #1D1F23; color: #E0E0E0; border: 1px solid #3A3F4B; border-radius: 2px; padding: 3px; }"
-      "QPlainTextEdit:focus { border: 1px solid #007ACC; }"
-      "QPushButton { background-color: #0E639C; color: #FFFFFF; border: none; padding: 5px 10px; border-radius: 2px; font-weight: bold; }"
-      "QPushButton:hover { background-color: #1177BB; }"
-      "QPushButton:disabled { background-color: #3A3F4B; color: #888888; }"
-      "QToolButton { color: #CCCCCC; background: transparent; border: none; padding: 2px 5px; border-radius: 3px; }"
-      "QToolButton:hover { background-color: #2C313A; }"
-      "QTreeWidget { background-color: #21252B; color: #CCCCCC; border: none; outline: 0; }"
-      "QTreeWidget::item { padding: 2px 0px; }"
-      "QTreeWidget::item:hover { background-color: #2C313A; }"
-      "QTreeWidget::item:selected { background-color: #324054; color: #FFFFFF; }"
-    );
-  } else {
-    setStyleSheet(
-      "GitPanelWidget { background-color: #F3F3F3; color: #333333; }"
-      "#gitHeader { background-color: #F3F3F3; border-bottom: 1px solid #E0E0E0; }"
-      "#gitHeader QLabel { color: #444444; }"
-      "#branchButton { background-color: #007ACC; color: #FFFFFF; border: none; padding: 2px 7px; border-radius: 3px; font-size: 11px; }"
-      "#branchButton:hover { background-color: #0062A3; }"
-      "QLabel { color: #444444; }"
-      "QPlainTextEdit { background-color: #FFFFFF; color: #222222; border: 1px solid #CCCCCC; border-radius: 2px; padding: 3px; }"
-      "QPlainTextEdit:focus { border: 1px solid #007ACC; }"
-      "QPushButton { background-color: #007ACC; color: #FFFFFF; border: none; padding: 5px 10px; border-radius: 2px; font-weight: bold; }"
-      "QPushButton:hover { background-color: #0062A3; }"
-      "QPushButton:disabled { background-color: #CCCCCC; color: #777777; }"
-      "QToolButton { color: #333333; background: transparent; border: none; padding: 2px 5px; border-radius: 3px; }"
-      "QToolButton:hover { background-color: #E0E0E0; }"
-      "QTreeWidget { background-color: #F3F3F3; color: #333333; border: none; outline: 0; }"
-      "QTreeWidget::item { padding: 2px 0px; }"
-      "QTreeWidget::item:hover { background-color: #E8E8E8; }"
-      "QTreeWidget::item:selected { background-color: #CCE8FF; color: #000000; }"
-    );
+void GitPanelWidget::setTheme(AppTheme theme) {
+  theme_ = theme;
+  darkMode_ = Theme::isDark(theme);
+  setStyleSheet(Theme::gitPanelStyleSheet(theme));
+
+  // Refresh existing status badge colors immediately on theme switch.
+  auto recolorGroup = [this](QTreeWidgetItem *group) {
+    if (!group) return;
+    for (int i = 0; i < group->childCount(); ++i) {
+      QTreeWidgetItem *item = group->child(i);
+      QString text = item->text(0);
+      QColor col;
+      if (text.startsWith("[M]")) {
+        col = (theme_ == AppTheme::QawnoModern) ? QColor(ModernPaletteTokens::Warning)
+                                                : (darkMode_ ? QColor(0xE2C08D) : QColor(0xB07D00));
+      } else if (text.startsWith("[A]") || text.startsWith("[U]")) {
+        col = (theme_ == AppTheme::QawnoModern) ? QColor(ModernPaletteTokens::Success)
+                                                : (darkMode_ ? QColor(0x73C991) : QColor(0x22863A));
+      } else if (text.startsWith("[D]")) {
+        col = (theme_ == AppTheme::QawnoModern) ? QColor(ModernPaletteTokens::Error)
+                                                : (darkMode_ ? QColor(0xF14C4C) : QColor(0xCB2431));
+      }
+      if (col.isValid()) {
+        item->setForeground(0, QBrush(col));
+      }
+    }
+  };
+  recolorGroup(stagedGroup_);
+  recolorGroup(unstagedGroup_);
+
+  if (graphTree_ && graphTree_->topLevelItemCount() > 0) {
+    QColor headColor = (theme_ == AppTheme::QawnoModern)
+      ? QColor(ModernPaletteTokens::Accent)
+      : (darkMode_ ? QColor(0x61AFEF) : QColor(0x005FB8));
+    graphTree_->topLevelItem(0)->setForeground(0, QBrush(headColor));
   }
+}
+
+void GitPanelWidget::toggleDarkMode(bool darkMode) {
+  setTheme(darkMode ? AppTheme::NativeDark : AppTheme::NativeLight);
 }
 
 bool GitPanelWidget::eventFilter(QObject *watched, QEvent *event) {
@@ -371,11 +368,17 @@ void GitPanelWidget::loadChangesAsync() {
           item->setToolTip(0, relPath);
 
           if (badge == "M") {
-            item->setForeground(0, QBrush(darkMode_ ? QColor(0xE2C08D) : QColor(0xB07D00)));
+            QColor c = (theme_ == AppTheme::QawnoModern) ? QColor(ModernPaletteTokens::Warning)
+                                                         : (darkMode_ ? QColor(0xE2C08D) : QColor(0xB07D00));
+            item->setForeground(0, QBrush(c));
           } else if (badge == "A" || badge == "U") {
-            item->setForeground(0, QBrush(darkMode_ ? QColor(0x73C991) : QColor(0x22863A)));
+            QColor c = (theme_ == AppTheme::QawnoModern) ? QColor(ModernPaletteTokens::Success)
+                                                         : (darkMode_ ? QColor(0x73C991) : QColor(0x22863A));
+            item->setForeground(0, QBrush(c));
           } else if (badge == "D") {
-            item->setForeground(0, QBrush(darkMode_ ? QColor(0xF14C4C) : QColor(0xCB2431)));
+            QColor c = (theme_ == AppTheme::QawnoModern) ? QColor(ModernPaletteTokens::Error)
+                                                         : (darkMode_ ? QColor(0xF14C4C) : QColor(0xCB2431));
+            item->setForeground(0, QBrush(c));
           }
         };
 
@@ -435,7 +438,10 @@ void GitPanelWidget::loadGraphAsync() {
         QFont f = item->font(0);
         f.setBold(true);
         item->setFont(0, f);
-        item->setForeground(0, QBrush(darkMode_ ? QColor(0x61AFEF) : QColor(0x005FB8)));
+        QColor headColor = (theme_ == AppTheme::QawnoModern)
+          ? QColor(ModernPaletteTokens::Accent)
+          : (darkMode_ ? QColor(0x61AFEF) : QColor(0x005FB8));
+        item->setForeground(0, QBrush(headColor));
       }
     }
   });

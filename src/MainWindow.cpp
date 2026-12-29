@@ -71,31 +71,23 @@ MainWindow::MainWindow(QWidget *parent)
   QSettings settings;
 
   defaultPalette = ui_->splitter->palette();
+  darkModePalette = Theme::buildPalette(AppTheme::NativeDark, defaultPalette);
 
-  QPalette darkPalette;
-  darkPalette.setColor(QPalette::Window, QColor(0x21252B));
-  darkPalette.setColor(QPalette::WindowText, QColor(0xCCCCCC));
-  darkPalette.setColor(QPalette::Base, QColor(0x282C34));
-  darkPalette.setColor(QPalette::AlternateBase, QColor(0x21252B));
-  darkPalette.setColor(QPalette::ToolTipBase, QColor(0x252526));
-  darkPalette.setColor(QPalette::ToolTipText, QColor(0xCCCCCC));
-  darkPalette.setColor(QPalette::Text, QColor(0xCCCCCC));
-  darkPalette.setColor(QPalette::Button, QColor(0x2C313A));
-  darkPalette.setColor(QPalette::ButtonText, QColor(0xCCCCCC));
-  darkPalette.setColor(QPalette::BrightText, Qt::red);
-  darkPalette.setColor(QPalette::Link, QColor(0x4FC1FF));
-  darkPalette.setColor(QPalette::Highlight, QColor(0x324054));
-  darkPalette.setColor(QPalette::HighlightedText, Qt::white);
+  themeActionGroup_ = new QActionGroup(this);
+  themeActionGroup_->setExclusive(true);
+  themeActionGroup_->addAction(ui_->actionThemeNativeLight);
+  themeActionGroup_->addAction(ui_->actionThemeNativeDark);
+  themeActionGroup_->addAction(ui_->actionThemeModern);
 
-  darkModePalette = darkPalette;
-
-  bool useDarkMode = settings.value("DarkMode", false).toBool();
-  ui_->actionDarkMode->setChecked(useDarkMode);
+  currentTheme_ = Theme::loadFromSettings(settings);
+  ui_->actionThemeNativeLight->setChecked(currentTheme_ == AppTheme::NativeLight);
+  ui_->actionThemeNativeDark->setChecked(currentTheme_ == AppTheme::NativeDark);
+  ui_->actionThemeModern->setChecked(currentTheme_ == AppTheme::QawnoModern);
   
   bool useMRU = settings.value("MRU", false).toBool();
   ui_->actionMRU->setChecked(useMRU);
 
-  applyTheme(useDarkMode);
+  applyTheme(currentTheme_);
 
   resize(settings.value("WindowSize", QSize(800, 600)).toSize());
   if (settings.value("Maximized", false).toBool()) {
@@ -487,7 +479,7 @@ void MainWindow::hidePopup() {
   completionSuffix_.clear();
 }
 
-QString MainWindow::formatSignatureHtml(const QString& signature, int activeParamIndex, bool darkMode) const {
+QString MainWindow::formatSignatureHtml(const QString& signature, int activeParamIndex, AppTheme theme) const {
   int openParen = signature.indexOf('(');
   int closeParen = signature.lastIndexOf(')');
   if (openParen < 0 || closeParen <= openParen) {
@@ -538,7 +530,9 @@ QString MainWindow::formatSignatureHtml(const QString& signature, int activePara
     return prefix + suffix;
   }
 
-  QString activeColor = darkMode ? "#4FC1FF" : "#005FB8";
+  QString activeColor = (theme == AppTheme::QawnoModern)
+    ? QStringLiteral("#8B9CF7")
+    : (Theme::isDark(theme) ? QStringLiteral("#4FC1FF") : QStringLiteral("#005FB8"));
   QStringList formatted;
   for (int i = 0; i < params.size(); ++i) {
     QString escaped = params[i].toHtmlEscaped();
@@ -738,14 +732,11 @@ void MainWindow::updateParameterHint() {
     return;
   }
 
-  bool darkMode = ui_->actionDarkMode->isChecked();
   paramHint_ = new QLabel(editor);
   paramHint_->setTextFormat(Qt::RichText);
-  paramHint_->setText(formatSignatureHtml(sig, commaCount, darkMode));
+  paramHint_->setText(formatSignatureHtml(sig, commaCount, currentTheme_));
   paramHint_->setFont(editor->font());
-  paramHint_->setStyleSheet(darkMode
-    ? "QLabel { background-color: #252526; color: #CCCCCC; border: 1px solid #454545; padding: 3px 7px; border-radius: 3px; }"
-    : "QLabel { background-color: #F3F3F3; color: #222222; border: 1px solid #C8C8C8; padding: 3px 7px; border-radius: 3px; }");
+  paramHint_->setStyleSheet(Theme::paramHintStyleSheet(currentTheme_));
   paramHint_->adjustSize();
 
   QRect cr = editor->cursorRect();
@@ -1705,6 +1696,37 @@ void MainWindow::rebuildCodeIndex() {
 
   // Propagate types, JSON keys, and member info through borrowed/moved/cloned/assigned variables.
   propagateAliases();
+  syncKnownSymbolsToEditors();
+}
+
+void MainWindow::syncKnownSymbolsToEditors() {
+  QSet<QString> allKnown;
+  allKnown.reserve(predictions_.size() + includedSymbols_.size() + functionSignatures_.size() + nativeSignatures_.size());
+  for (auto it = predictions_.constBegin(); it != predictions_.constEnd(); ++it) {
+    allKnown.insert(it.key());
+  }
+  allKnown.unite(includedSymbols_);
+  for (auto it = functionSignatures_.constBegin(); it != functionSignatures_.constEnd(); ++it) {
+    allKnown.insert(it.key());
+  }
+  for (auto it = nativeSignatures_.constBegin(); it != nativeSignatures_.constEnd(); ++it) {
+    allKnown.insert(it.key());
+  }
+  for (auto it = classMembers_.constBegin(); it != classMembers_.constEnd(); ++it) {
+    allKnown.insert(it.key());
+  }
+  for (auto it = namespaceMembers_.constBegin(); it != namespaceMembers_.constEnd(); ++it) {
+    allKnown.insert(it.key());
+  }
+  for (auto it = varTypes_.constBegin(); it != varTypes_.constEnd(); ++it) {
+    allKnown.insert(it.key());
+  }
+
+  for (EditorWidget* ed : editors_) {
+    if (ed) {
+      ed->setKnownSymbols(allKnown);
+    }
+  }
 }
 
 QString MainWindow::findEnclosingClass(const QString& text, int pos) const {
@@ -2781,12 +2803,13 @@ void MainWindow::openFolder(const QString& dirPath) {
   }
 }
 
-static QIcon makeActivityIcon(int kind, const QColor& color) {
-  QPixmap pix(22, 22);
+static QPixmap drawActivityPixmap(int kind, const QColor& color) {
+  QPixmap pix(44, 44);
+  pix.setDevicePixelRatio(2.0);
   pix.fill(Qt::transparent);
   QPainter p(&pix);
   p.setRenderHint(QPainter::Antialiasing, true);
-  QPen pen(color, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+  QPen pen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
   p.setPen(pen);
   p.setBrush(Qt::NoBrush);
 
@@ -2810,33 +2833,42 @@ static QIcon makeActivityIcon(int kind, const QColor& color) {
     p.drawLine(QPointF(15.5, 11.2), QPointF(15.5, 13.0));
     p.drawLine(QPointF(15.5, 13.0), QPointF(6.5, 14.2));
   }
-  return QIcon(pix);
+  return pix;
 }
 
-void MainWindow::updateActivityBarTheme(bool darkMode) {
-  QColor iconColor = darkMode ? QColor(0xCCCCCC) : QColor(0x444444);
-  ui_->btnActivityExplorer->setIcon(makeActivityIcon(0, iconColor));
-  ui_->btnActivitySearch->setIcon(makeActivityIcon(1, iconColor));
-  ui_->btnActivityGit->setIcon(makeActivityIcon(2, iconColor));
-  ui_->btnActivityExplorer->setIconSize(QSize(22, 22));
-  ui_->btnActivitySearch->setIconSize(QSize(22, 22));
-  ui_->btnActivityGit->setIconSize(QSize(22, 22));
+static QIcon makeActivityIcon(int kind, const QColor& offColor, const QColor& onColor) {
+  QIcon icon;
+  QPixmap offPix = drawActivityPixmap(kind, offColor);
+  QPixmap onPix = (onColor == offColor) ? offPix : drawActivityPixmap(kind, onColor);
+  icon.addPixmap(offPix, QIcon::Normal, QIcon::Off);
+  icon.addPixmap(onPix, QIcon::Normal, QIcon::On);
+  icon.addPixmap(onPix, QIcon::Active, QIcon::Off);
+  icon.addPixmap(onPix, QIcon::Active, QIcon::On);
+  return icon;
+}
 
-  if (darkMode) {
-    ui_->activityBar->setStyleSheet(
-      "#activityBar { background-color: #181A1F; border-right: 1px solid #121418; }"
-      "#activityBar QToolButton { background: transparent; border: none; border-left: 2px solid transparent; padding: 6px; }"
-      "#activityBar QToolButton:hover { background-color: #252930; }"
-      "#activityBar QToolButton:checked { background-color: #21252B; border-left: 2px solid #007ACC; }"
-    );
+void MainWindow::updateActivityBarTheme(AppTheme theme) {
+  QColor offColor;
+  QColor onColor;
+  if (theme == AppTheme::QawnoModern) {
+    offColor = QColor(ModernPaletteTokens::TextMuted);
+    onColor = QColor(ModernPaletteTokens::TextPrimary);
+  } else if (theme == AppTheme::NativeDark) {
+    offColor = QColor(0xCCCCCC);
+    onColor = offColor;
   } else {
-    ui_->activityBar->setStyleSheet(
-      "#activityBar { background-color: #E4E4E4; border-right: 1px solid #D0D0D0; }"
-      "#activityBar QToolButton { background: transparent; border: none; border-left: 2px solid transparent; padding: 6px; }"
-      "#activityBar QToolButton:hover { background-color: #D8D8D8; }"
-      "#activityBar QToolButton:checked { background-color: #F3F3F3; border-left: 2px solid #007ACC; }"
-    );
+    offColor = QColor(0x444444);
+    onColor = offColor;
   }
+
+  ui_->btnActivityExplorer->setIcon(makeActivityIcon(0, offColor, onColor));
+  ui_->btnActivitySearch->setIcon(makeActivityIcon(1, offColor, onColor));
+  ui_->btnActivityGit->setIcon(makeActivityIcon(2, offColor, onColor));
+  ui_->btnActivityExplorer->setIconSize(QSize(20, 20));
+  ui_->btnActivitySearch->setIconSize(QSize(20, 20));
+  ui_->btnActivityGit->setIconSize(QSize(20, 20));
+
+  ui_->activityBar->setStyleSheet(Theme::activityBarStyleSheet(theme));
 }
 
 void MainWindow::showSidebarPage(int pageIndex, bool toggleIfActive) {
@@ -2912,7 +2944,7 @@ void MainWindow::on_actionQuickOpen_triggered() {
   quickOpenDialog_->openForProject(
     ui_->projectExplorer->rootPath(),
     fileNames_,
-    ui_->actionDarkMode->isChecked());
+    currentTheme_);
 }
 
 void MainWindow::onQuickOpenFileSelected(const QString& filePath, int lineNumber) {
@@ -3852,67 +3884,36 @@ void MainWindow::on_actionOutputFont_triggered() {
   }
 }
 
-void MainWindow::applyTheme(bool darkMode) {
-  if (darkMode) {
-    qApp->setPalette(darkModePalette);
-    ui_->outerWidget->setPalette(darkModePalette);
-    qApp->setStyleSheet(
-      "QMainWindow, QDialog, QMessageBox { background-color: #21252B; color: #CCCCCC; }"
-      "QMenuBar { background-color: #181A1F; color: #CCCCCC; border-bottom: 1px solid #121418; }"
-      "QMenuBar::item { background: transparent; padding: 4px 8px; }"
-      "QMenuBar::item:selected { background-color: #2C313A; color: #FFFFFF; }"
-      "QMenu { background-color: #21252B; color: #CCCCCC; border: 1px solid #3A3F4B; }"
-      "QMenu::item { padding: 5px 24px 5px 12px; }"
-      "QMenu::item:selected { background-color: #094771; color: #FFFFFF; }"
-      "QMenu::separator { height: 1px; background: #333842; margin: 4px 0px; }"
-      "QStatusBar { background-color: #181A1F; color: #9DA5B4; border-top: 1px solid #121418; }"
-      "QStatusBar QLabel { color: #9DA5B4; }"
-      "QTabWidget::pane { border: none; background-color: #282C34; }"
-      "QTabBar { background-color: #21252B; }"
-      "QTabBar::tab { background-color: #21252B; color: #9DA5B4; border: none; border-right: 1px solid #181A1F; padding: 6px 12px; }"
-      "QTabBar::tab:selected { background-color: #282C34; color: #FFFFFF; border-top: 2px solid #007ACC; }"
-      "QTabBar::tab:hover:!selected { background-color: #2C313A; color: #CCCCCC; }"
-      "QSplitter::handle { background-color: #181A1F; }"
-      "QSplitter::handle:horizontal { width: 2px; }"
-      "QSplitter::handle:vertical { height: 2px; }"
-      "QListWidget { background-color: #21252B; color: #CCCCCC; border: 1px solid #333842; outline: 0; }"
-      "QListWidget::item:selected { background-color: #324054; color: #FFFFFF; }"
-      "QListWidget::item:hover:!selected { background-color: #2C313A; }"
-      "OutputWidget { background-color: #1E2227; color: #CCCCCC; border: none; }"
-      "QToolTip { background-color: #252526; color: #CCCCCC; border: 1px solid #454545; padding: 3px 6px; }"
-      "QScrollBar:vertical { background: #21252B; width: 10px; margin: 0px; }"
-      "QScrollBar::handle:vertical { background: #3E4451; min-height: 24px; border-radius: 3px; }"
-      "QScrollBar::handle:vertical:hover { background: #4E5666; }"
-      "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
-      "QScrollBar:horizontal { background: #21252B; height: 10px; margin: 0px; }"
-      "QScrollBar::handle:horizontal { background: #3E4451; min-width: 24px; border-radius: 3px; }"
-      "QScrollBar::handle:horizontal:hover { background: #4E5666; }"
-      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
-    );
-  } else {
-    qApp->setPalette(defaultPalette);
-    ui_->outerWidget->setPalette(defaultPalette);
-    qApp->setStyleSheet(QString());
-  }
-  ui_->projectExplorer->toggleDarkMode(darkMode);
-  ui_->searchPanel->toggleDarkMode(darkMode);
-  ui_->gitPanel->toggleDarkMode(darkMode);
-  updateActivityBarTheme(darkMode);
-  updateOutputPanelTheme(darkMode);
+void MainWindow::applyTheme(AppTheme theme) {
+  currentTheme_ = theme;
+  QPalette pal = Theme::buildPalette(theme, defaultPalette);
+  qApp->setPalette(pal);
+  ui_->outerWidget->setPalette(pal);
+  qApp->setStyleSheet(Theme::applicationStyleSheet(theme));
+
+  ui_->projectExplorer->setTheme(theme);
+  ui_->searchPanel->setTheme(theme);
+  ui_->gitPanel->setTheme(theme);
+  ui_->output->setTheme(theme);
+  updateActivityBarTheme(theme);
+  updateOutputPanelTheme(theme);
 }
 
-void MainWindow::on_actionDarkMode_triggered() {
+void MainWindow::setTheme(AppTheme theme) {
   QSettings settings;
-  bool useDarkMode = !settings.value("DarkMode", false).toBool();
-  settings.setValue("DarkMode", useDarkMode);
+  Theme::saveToSettings(settings, theme);
+
+  ui_->actionThemeNativeLight->setChecked(theme == AppTheme::NativeLight);
+  ui_->actionThemeNativeDark->setChecked(theme == AppTheme::NativeDark);
+  ui_->actionThemeModern->setChecked(theme == AppTheme::QawnoModern);
 
   setUpdatesEnabled(false);
-  applyTheme(useDarkMode);
+  applyTheme(theme);
 
   EditorWidget* current = getCurrentEditor();
   for (auto ed : editors_) {
     // Only rehighlight the currently visible tab synchronously for an instant theme switch.
-    ed->toggleDarkMode(useDarkMode, ed == current);
+    ed->setTheme(theme, ed == current);
   }
   setUpdatesEnabled(true);
 
@@ -3926,27 +3927,24 @@ void MainWindow::on_actionDarkMode_triggered() {
   });
 }
 
-void MainWindow::updateOutputPanelTheme(bool darkMode) {
+void MainWindow::on_actionThemeNativeLight_triggered() {
+  setTheme(AppTheme::NativeLight);
+}
+
+void MainWindow::on_actionThemeNativeDark_triggered() {
+  setTheme(AppTheme::NativeDark);
+}
+
+void MainWindow::on_actionThemeModern_triggered() {
+  setTheme(AppTheme::QawnoModern);
+}
+
+void MainWindow::updateOutputPanelTheme(AppTheme theme) {
   QFont titleFont = ui_->outputTitleLabel->font();
   titleFont.setBold(true);
-  titleFont.setPointSize(titleFont.pointSize() > 1 ? titleFont.pointSize() - 1 : titleFont.pointSize());
   ui_->outputTitleLabel->setFont(titleFont);
 
-  if (darkMode) {
-    ui_->outputHeader->setStyleSheet(
-      "#outputHeader { background-color: #21252B; border-top: 1px solid #181A1F; border-bottom: 1px solid #181A1F; }"
-      "#outputHeader QLabel { color: #BBBBBB; }"
-      "#outputHeader QToolButton { color: #BBBBBB; background: transparent; border: none; padding: 2px 6px; border-radius: 3px; }"
-      "#outputHeader QToolButton:hover { background-color: #2C313A; color: #FFFFFF; }"
-    );
-  } else {
-    ui_->outputHeader->setStyleSheet(
-      "#outputHeader { background-color: #F3F3F3; border-top: 1px solid #D8D8D8; border-bottom: 1px solid #E0E0E0; }"
-      "#outputHeader QLabel { color: #444444; }"
-      "#outputHeader QToolButton { color: #444444; background: transparent; border: none; padding: 2px 6px; border-radius: 3px; }"
-      "#outputHeader QToolButton:hover { background-color: #E0E0E0; color: #000000; }"
-    );
-  }
+  ui_->outputHeader->setStyleSheet(Theme::outputHeaderStyleSheet(theme));
 }
 
 void MainWindow::showOutputPanel() {
@@ -4177,6 +4175,7 @@ void MainWindow::onCompileFinished(int exitCode, QProcess::ExitStatus exitStatus
   }
 
   double secs = compileTimer_.elapsed() / 1000.0;
+  applyCompilerDiagnosticsFromOutput(ui_->output->toPlainText());
   if (exitStatus == QProcess::NormalExit && exitCode == 0) {
     statusBar()->showMessage(tr("Compiled successfully in %1s").arg(secs, 0, 'f', 2), 5000);
     if (runAfterCompile_) {
@@ -4186,6 +4185,67 @@ void MainWindow::onCompileFinished(int exitCode, QProcess::ExitStatus exitStatus
     statusBar()->showMessage(tr("Compilation finished with exit code %1 (%2s)").arg(exitCode).arg(secs, 0, 'f', 2), 5000);
   }
   runAfterCompile_ = false;
+}
+
+void MainWindow::applyCompilerDiagnosticsFromOutput(const QString& outputText) {
+  QHash<QString, QVector<EditorWidget::Diagnostic>> perFile;
+
+  // Classic Pawn format: path\file.pwn(42) : error 001: expected token: ";", but found ...
+  // Also matches warning / fatal error.
+  QRegularExpression classicRe("^(.+?)\\((\\d+)(?:\\s*--\\s*\\d+)?\\)\\s*:\\s*(fatal error|error|warning)\\s+\\d+\\s*:\\s*(.+)$");
+  // Modern compiler format: path/file.pwn:42:5: error: ...
+  QRegularExpression modernRe("^((?:[A-Za-z]:)?[^:\\s]+\\.(?:pwn|inc|p|pawn)):(\\d+):(\\d+)\\s*:\\s*(error|warning)\\s*:\\s*(.+)$");
+
+  QString baseDir = compilingFile_.isEmpty() ? QString() : QFileInfo(compilingFile_).absolutePath();
+  QStringList lines = outputText.split('\n');
+
+  for (const QString& rawLine : lines) {
+    QString line = rawLine.trimmed();
+    if (line.isEmpty()) continue;
+
+    QString filePath;
+    EditorWidget::Diagnostic d;
+
+    QRegularExpressionMatch cm = classicRe.match(line);
+    if (cm.hasMatch()) {
+      filePath = cm.captured(1).trimmed();
+      d.line = cm.captured(2).toInt();
+      d.isWarning = (cm.captured(3).compare("warning", Qt::CaseInsensitive) == 0);
+      d.message = cm.captured(4).trimmed();
+    } else {
+      QRegularExpressionMatch mm = modernRe.match(line);
+      if (mm.hasMatch()) {
+        filePath = mm.captured(1).trimmed();
+        d.line = mm.captured(2).toInt();
+        d.colStart = qMax(0, mm.captured(3).toInt() - 1);
+        d.isWarning = (mm.captured(4).compare("warning", Qt::CaseInsensitive) == 0);
+        d.message = mm.captured(5).trimmed();
+      } else {
+        continue;
+      }
+    }
+
+    QFileInfo fi(filePath);
+    if (fi.isRelative() && !baseDir.isEmpty()) {
+      fi = QFileInfo(QDir(baseDir).filePath(filePath));
+    }
+    QString key = QDir::cleanPath(fi.absoluteFilePath()).toLower();
+    perFile[key].append(d);
+  }
+
+  for (int i = 0; i < editors_.count() && i < fileNames_.count(); ++i) {
+    if (!editors_[i]) continue;
+    if (fileNames_[i].isEmpty()) {
+      editors_[i]->clearCompilerDiagnostics();
+      continue;
+    }
+    QString key = QDir::cleanPath(QFileInfo(fileNames_[i]).absoluteFilePath()).toLower();
+    if (perFile.contains(key)) {
+      editors_[i]->setCompilerDiagnostics(perFile.value(key));
+    } else {
+      editors_[i]->clearCompilerDiagnostics();
+    }
+  }
 }
 
 void MainWindow::onCompileError(QProcess::ProcessError) {
@@ -4393,6 +4453,7 @@ bool MainWindow::loadFile(const QString &fileName, const char* encoding) {
   createTab(nu ? path : file.fileName(), path);
   editors_.last()->setPlainText(input.readAll());
   parseFile(editors_.last()->toPlainText(), true);
+  editors_.last()->runRealtimeSyntaxCheck();
   if (!initializing_) {
     rebuildCodeIndex();
   }
@@ -4445,8 +4506,7 @@ void MainWindow::createTab(const QString& title, const QString& tooltip) {
   int idx = ui_->tabWidget->indexOf(tab);
   ui_->tabWidget->setTabText(idx, title);
   ui_->tabWidget->setTabToolTip(idx, tooltip);
-  bool useDarkMode = ui_->actionDarkMode->isChecked();
-  editor->toggleDarkMode(useDarkMode);
+  editor->setTheme(currentTheme_);
   editors_.push_back(editor);
   editor->focusWidget();
   connect(editor, SIGNAL(textChanged()), SLOT(on_editor_textChanged()));

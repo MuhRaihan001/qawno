@@ -17,6 +17,9 @@
 #define OUTPUTWIDGET_H
 
 #include <QPlainTextEdit>
+#include "Theme.h"
+
+class OutputHighlighter;
 
 class OutputWidget: public QPlainTextEdit {
  Q_OBJECT
@@ -31,11 +34,13 @@ public:
   ~OutputWidget() override;
   void resetErrorCounter();
   error_selection_s advanceErrorCounter();
+  void setTheme(AppTheme theme);
 
 private:
   void keyPressEvent(QKeyEvent* event) override;
 
   int error_ = -1;
+  OutputHighlighter *highlighter_ = nullptr;
 };
 
 #endif // OUTPUTWIDGET_H

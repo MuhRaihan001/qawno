@@ -40,6 +40,7 @@ class SyntaxHighlighter: public QSyntaxHighlighter {
 
   static ColorScheme defaultColorScheme;
   static ColorScheme darkModeColorScheme;
+  static ColorScheme modernColorScheme;
 
   explicit SyntaxHighlighter(QObject *parent);
   ~SyntaxHighlighter() override;

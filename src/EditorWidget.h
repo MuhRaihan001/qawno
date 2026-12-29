@@ -19,8 +19,12 @@
 #include <functional>
 
 #include <QPlainTextEdit>
+#include <QSet>
+#include <QTimer>
+#include <QVector>
 
 #include "SyntaxHighlighter.h"
+#include "Theme.h"
 
 class EditorWidget;
 
@@ -50,6 +54,14 @@ class EditorWidget: public QPlainTextEdit {
  public:
   friend class EditorLineNumberWidget;
 
+  struct Diagnostic {
+    int line = 0;       // 1-based line number
+    int colStart = -1;  // 0-based start column (-1 = auto)
+    int colEnd = -1;    // 0-based end column (-1 = auto)
+    bool isWarning = false;
+    QString message;
+  };
+
   explicit EditorWidget(QWidget *parent = 0);
   ~EditorWidget() override;
 
@@ -59,8 +71,10 @@ class EditorWidget: public QPlainTextEdit {
   int indentWidth() const;
   void setIndentWidth(int width);
 
+  void setTheme(AppTheme theme, bool rehighlightNow = true);
+  AppTheme theme() const { return theme_; }
   void toggleDarkMode(bool toggle, bool rehighlightNow = true);
-  bool isDarkMode() const { return usingDarkMode; }
+  bool isDarkMode() const { return Theme::isDark(theme_); }
   void rehighlight();
 
   void moveSelection(int distance);
@@ -72,6 +86,11 @@ class EditorWidget: public QPlainTextEdit {
   bool hasGhostText() const;
   void clearGhostText();
 
+  void setCompilerDiagnostics(const QVector<Diagnostic> &diagnostics);
+  void clearCompilerDiagnostics();
+  void setKnownSymbols(const QSet<QString> &symbols);
+  void runRealtimeSyntaxCheck();
+
  public slots:
   void jumpToLine(long line);
 
@@ -82,8 +101,10 @@ class EditorWidget: public QPlainTextEdit {
 
  private slots:
   void highlightCurrentLine();
+  void onTextChangedForDiagnostics();
 
  private:
+  void rebuildDiagnostics();
   void editSelectedText(QTextCursor cursor,
                         std::function<void(QTextCursor cursor)> callback);
 
@@ -98,10 +119,16 @@ class EditorWidget: public QPlainTextEdit {
  private:
   EditorLineNumberWidget lineNumberArea_;
   SyntaxHighlighter highlighter_;
+  AppTheme theme_ = AppTheme::NativeLight;
   bool usingDarkMode = false;
   int tabWidth_ = 4;
   int indentWidth_ = 4;
   QString ghostText_;
+  QTimer diagTimer_;
+  QVector<Diagnostic> realtimeDiagnostics_;
+  QVector<Diagnostic> compilerDiagnostics_;
+  QVector<Diagnostic> allDiagnostics_;
+  QSet<QString> knownSymbols_;
 };
 
 #endif // EDITORWIDGET_H

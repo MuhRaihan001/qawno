@@ -16,6 +16,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <QActionGroup>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QLabel>
@@ -26,6 +27,7 @@
 #include <QListWidget>
 #include "Server.h"
 #include "EditorWidget.h"
+#include "Theme.h"
 
 namespace Ui {
   class MainWindow;
@@ -85,7 +87,9 @@ class MainWindow: public QMainWindow {
   void on_actionEditorFont_triggered();
   void on_actionOutputFont_triggered();
 
-  void on_actionDarkMode_triggered();
+  void on_actionThemeNativeLight_triggered();
+  void on_actionThemeNativeDark_triggered();
+  void on_actionThemeModern_triggered();
   void on_actionMRU_triggered();
   void on_actionToggleExplorer_triggered();
   void on_actionToggleGit_triggered();
@@ -138,20 +142,23 @@ class MainWindow: public QMainWindow {
   };
 
   void openFolder(const QString& dirPath);
-  void applyTheme(bool darkMode);
+  void setTheme(AppTheme theme);
+  void applyTheme(AppTheme theme);
+  void applyCompilerDiagnosticsFromOutput(const QString& outputText);
   void showSidebarPage(int pageIndex, bool toggleIfActive = false);
-  void updateActivityBarTheme(bool darkMode);
+  void updateActivityBarTheme(AppTheme theme);
   void startCompile(bool runAfter);
   void appendOutputText(const QString& text);
-  void updateOutputPanelTheme(bool darkMode);
+  void updateOutputPanelTheme(AppTheme theme);
   void showOutputPanel();
   void hideParamHint();
   void updateParameterHint();
   QString lookupSignature(const QString& funcName, const QString& receiverChain = QString(), const QString& text = QString(), int dotPos = -1);
-  QString formatSignatureHtml(const QString& signature, int activeParamIndex, bool darkMode) const;
+  QString formatSignatureHtml(const QString& signature, int activeParamIndex, AppTheme theme) const;
   void updateGhostTextFromPopup();
   void seedModernPawnSymbols();
   void rebuildCodeIndex();
+  void syncKnownSymbolsToEditors();
   void indexSourceCode(const QString& text, bool fromInclude = false, const QString& baseFilePath = QString());
   void indexIncludesFor(const QString& text, const QString& baseFilePath, QSet<QString>& visited, int depth);
   QString resolveIncludePath(const QString& includeName, bool isAngled, const QString& baseFilePath) const;
@@ -224,6 +231,8 @@ class MainWindow: public QMainWindow {
 
   QPalette defaultPalette;
   QPalette darkModePalette;
+  AppTheme currentTheme_ = AppTheme::NativeLight;
+  QActionGroup* themeActionGroup_ = nullptr;
   QStringList fileNames_;
 
   // This is shared between all open editors, the neat side-effect being that we can get a cheap and

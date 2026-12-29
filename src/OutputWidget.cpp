@@ -18,8 +18,57 @@
 #include <QClipboard>
 #include <QRegularExpression>
 #include <QFileInfo>
+#include <QSyntaxHighlighter>
 
 #include "OutputWidget.h"
+
+class OutputHighlighter : public QSyntaxHighlighter {
+ public:
+  explicit OutputHighlighter(QTextDocument *parent)
+    : QSyntaxHighlighter(parent) {}
+
+  void setEnabled(bool enabled) {
+    if (enabled_ != enabled) {
+      enabled_ = enabled;
+      rehighlight();
+    }
+  }
+
+ protected:
+  void highlightBlock(const QString &text) override {
+    if (!enabled_ || text.isEmpty()) {
+      return;
+    }
+    QTextCharFormat fmt;
+    if (text.contains(QStringLiteral("fatal error "), Qt::CaseInsensitive) ||
+        text.contains(QStringLiteral(") : error "), Qt::CaseInsensitive) ||
+        text.startsWith(QStringLiteral("error "), Qt::CaseInsensitive)) {
+      fmt.setForeground(QColor(ModernPaletteTokens::Error));
+      setFormat(0, text.length(), fmt);
+    } else if (text.contains(QStringLiteral(") : warning "), Qt::CaseInsensitive) ||
+               text.startsWith(QStringLiteral("warning "), Qt::CaseInsensitive)) {
+      fmt.setForeground(QColor(ModernPaletteTokens::Warning));
+      setFormat(0, text.length(), fmt);
+    } else if (text.contains(QStringLiteral("Done."), Qt::CaseInsensitive) ||
+               text.contains(QStringLiteral("succeeded"), Qt::CaseInsensitive) ||
+               text.contains(QStringLiteral("0 Errors"), Qt::CaseInsensitive) ||
+               text.startsWith(QStringLiteral("Header size:")) ||
+               text.startsWith(QStringLiteral("Code size:")) ||
+               text.startsWith(QStringLiteral("Data size:")) ||
+               text.startsWith(QStringLiteral("Stack/heap size:")) ||
+               text.startsWith(QStringLiteral("Total requirements:"))) {
+      fmt.setForeground(QColor(ModernPaletteTokens::Success));
+      setFormat(0, text.length(), fmt);
+    } else if (text.startsWith(QStringLiteral("Pawn compiler")) ||
+               text.startsWith(QStringLiteral("Copyright"))) {
+      fmt.setForeground(QColor(ModernPaletteTokens::TextSecondary));
+      setFormat(0, text.length(), fmt);
+    }
+  }
+
+ private:
+  bool enabled_ = false;
+};
 
 static QFont defaultFont() {
   #ifdef Q_OS_WINDOWS
@@ -39,6 +88,13 @@ OutputWidget::OutputWidget(QWidget *parent):
   QFont font = defaultFont();
   font.fromString(settings.value("OutputFont", font).toString());
   setFont(font);
+  highlighter_ = new OutputHighlighter(document());
+}
+
+void OutputWidget::setTheme(AppTheme theme) {
+  if (highlighter_) {
+    highlighter_->setEnabled(theme == AppTheme::QawnoModern);
+  }
 }
 
 OutputWidget::~OutputWidget() {

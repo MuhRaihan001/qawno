@@ -57,6 +57,7 @@ set(HEADERS
   src/Server.h
   src/StatusBar.h
   src/SyntaxHighlighter.h
+  src/Theme.h
 )
 
 set(SOURCES
@@ -78,6 +79,7 @@ set(SOURCES
   src/Server.cpp
   src/StatusBar.cpp
   src/SyntaxHighlighter.cpp
+  src/Theme.cpp
   qawno.rc
 )
 

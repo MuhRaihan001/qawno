@@ -484,37 +484,14 @@ void ProjectExplorerWidget::selectFile(const QString &filePath) {
   treeView_->scrollTo(idx);
 }
 
+void ProjectExplorerWidget::setTheme(AppTheme theme) {
+  theme_ = theme;
+  darkMode_ = Theme::isDark(theme);
+  setStyleSheet(Theme::projectExplorerStyleSheet(theme));
+}
+
 void ProjectExplorerWidget::toggleDarkMode(bool darkMode) {
-  darkMode_ = darkMode;
-  if (darkMode) {
-    setStyleSheet(
-      "ProjectExplorerWidget { background-color: #21252B; color: #CCCCCC; }"
-      "#explorerHeader { background-color: #21252B; border-bottom: 1px solid #181A1F; }"
-      "#explorerHeader QLabel { color: #BBBBBB; }"
-      "#explorerHeader QToolButton { background: transparent; border: none; padding: 2px; border-radius: 3px; }"
-      "#explorerHeader QToolButton:hover { background-color: #2C313A; }"
-      "QTreeView { background-color: #21252B; color: #CCCCCC; border: none; outline: 0; }"
-      "QTreeView::item { padding: 2px 0px; }"
-      "QTreeView::item:hover { background-color: #2C313A; }"
-      "QTreeView::item:selected { background-color: #324054; color: #FFFFFF; }"
-      "QLabel { color: #BBBBBB; }"
-      "QPushButton { background-color: #2C5282; color: #FFFFFF; border: none; padding: 6px 12px; border-radius: 2px; }"
-      "QPushButton:hover { background-color: #31629B; }"
-    );
-  } else {
-    setStyleSheet(
-      "ProjectExplorerWidget { background-color: #F3F3F3; color: #333333; }"
-      "#explorerHeader { background-color: #F3F3F3; border-bottom: 1px solid #E0E0E0; }"
-      "#explorerHeader QLabel { color: #444444; }"
-      "#explorerHeader QToolButton { background: transparent; border: none; padding: 2px; border-radius: 3px; }"
-      "#explorerHeader QToolButton:hover { background-color: #E0E0E0; }"
-      "QTreeView { background-color: #F3F3F3; color: #333333; border: none; outline: 0; }"
-      "QTreeView::item { padding: 2px 0px; }"
-      "QTreeView::item:hover { background-color: #E8E8E8; }"
-      "QTreeView::item:selected { background-color: #CCE8FF; color: #000000; }"
-      "QLabel { color: #444444; }"
-    );
-  }
+  setTheme(darkMode ? AppTheme::NativeDark : AppTheme::NativeLight);
 }
 
 void ProjectExplorerWidget::refresh() {

@@ -45,6 +45,21 @@ SyntaxHighlighter::ColorScheme SyntaxHighlighter::darkModeColorScheme = {
   QColor(0x9F71CA)      // preprocessor
 };
 
+SyntaxHighlighter::ColorScheme SyntaxHighlighter::modernColorScheme = {
+  QColor(0x929BAA),     // defaultColor (punctuation/operators)
+  QColor(0x8B9CF7),     // keyword (soft periwinkle accent)
+  QColor(0x55C4B0),     // type (calm teal)
+  QColor(0x7DC4E4),     // builtin (soft sky)
+  QColor(0xB8C5E8),     // member (after dot operator)
+  QColor(0x697384),     // cComment (muted slate)
+  QColor(0x697384),     // cppComment (muted slate)
+  QColor(0xD9DEE8),     // identifier (primary text)
+  QColor(0xD89CE6),     // number (muted orchid)
+  QColor(0xD89CE6),     // character
+  QColor(0xE6B566),     // string (warm amber)
+  QColor(0xE47777)      // preprocessor (soft coral)
+};
+
 SyntaxHighlighter::SyntaxHighlighter(QObject *parent)
   : QSyntaxHighlighter(parent)
 {

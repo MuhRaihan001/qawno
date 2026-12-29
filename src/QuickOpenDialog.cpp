@@ -59,27 +59,10 @@ QuickOpenDialog::QuickOpenDialog(QWidget *parent)
 QuickOpenDialog::~QuickOpenDialog() {
 }
 
-void QuickOpenDialog::applyTheme(bool darkMode) {
-  darkMode_ = darkMode;
-  if (darkMode) {
-    setStyleSheet(
-      "#quickOpenDialog { background-color: #252526; border: 1px solid #3C3C3C; border-radius: 5px; }"
-      "#quickOpenInput { background-color: #1E1E1E; color: #E0E0E0; border: 1px solid #007ACC; border-radius: 3px; padding: 6px 8px; font-size: 13px; }"
-      "#quickOpenList { background-color: #252526; color: #CCCCCC; outline: 0; font-size: 12px; }"
-      "#quickOpenList::item { padding: 5px 8px; border-radius: 3px; }"
-      "#quickOpenList::item:selected { background-color: #094771; color: #FFFFFF; }"
-      "#quickOpenList::item:hover:!selected { background-color: #2A2D2E; }"
-    );
-  } else {
-    setStyleSheet(
-      "#quickOpenDialog { background-color: #FFFFFF; border: 1px solid #C8C8C8; border-radius: 5px; }"
-      "#quickOpenInput { background-color: #FFFFFF; color: #222222; border: 1px solid #007ACC; border-radius: 3px; padding: 6px 8px; font-size: 13px; }"
-      "#quickOpenList { background-color: #FFFFFF; color: #222222; outline: 0; font-size: 12px; }"
-      "#quickOpenList::item { padding: 5px 8px; border-radius: 3px; }"
-      "#quickOpenList::item:selected { background-color: #CCE8FF; color: #000000; }"
-      "#quickOpenList::item:hover:!selected { background-color: #F0F0F0; }"
-    );
-  }
+void QuickOpenDialog::applyTheme(AppTheme theme) {
+  theme_ = theme;
+  darkMode_ = Theme::isDark(theme);
+  setStyleSheet(Theme::quickOpenStyleSheet(theme));
 }
 
 QIcon QuickOpenDialog::iconForFile(const QString &fileName) {
@@ -343,8 +326,8 @@ void QuickOpenDialog::updateList(const QString &rawQuery) {
 
 void QuickOpenDialog::openForProject(const QString &rootPath,
                                      const QStringList &recentFiles,
-                                     bool darkMode) {
-  applyTheme(darkMode);
+                                     AppTheme theme) {
+  applyTheme(theme);
   collectFiles(rootPath, recentFiles);
   searchEdit_->clear();
   updateList(QString());

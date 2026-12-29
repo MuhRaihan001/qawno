@@ -27,6 +27,8 @@
 #include <QTreeWidget>
 #include <QWidget>
 
+#include "Theme.h"
+
 class GitPanelWidget : public QWidget {
   Q_OBJECT
 
@@ -35,6 +37,7 @@ class GitPanelWidget : public QWidget {
   ~GitPanelWidget() override;
 
   void setRootPath(const QString &path);
+  void setTheme(AppTheme theme);
   void toggleDarkMode(bool darkMode);
 
  public slots:
@@ -98,6 +101,7 @@ class GitPanelWidget : public QWidget {
 
   QString rootPath_;
   QString currentBranch_;
+  AppTheme theme_ = AppTheme::NativeLight;
   bool darkMode_ = false;
   bool refreshInFlight_ = false;
   bool actionInFlight_ = false;

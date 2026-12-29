@@ -23,6 +23,8 @@
 #include <QTreeWidget>
 #include <QWidget>
 
+#include "Theme.h"
+
 class SearchPanelWidget : public QWidget {
   Q_OBJECT
 
@@ -32,6 +34,7 @@ class SearchPanelWidget : public QWidget {
 
   void setRootPath(const QString &path);
   void focusSearchInput(const QString &initialQuery = QString());
+  void setTheme(AppTheme theme);
   void toggleDarkMode(bool darkMode);
 
  public slots:
@@ -66,6 +69,7 @@ class SearchPanelWidget : public QWidget {
   QTimer *debounceTimer_;
 
   QString rootPath_;
+  AppTheme theme_ = AppTheme::NativeLight;
   bool darkMode_ = false;
 };
 
