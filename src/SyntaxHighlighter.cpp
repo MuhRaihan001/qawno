@@ -72,11 +72,12 @@ SyntaxHighlighter::SyntaxHighlighter(QObject *parent)
     "owned", "borrowed", "mut", "Float"
   };
 
-  // Built-in compiler functions (Slice, JSON, Ownership).
+  // Built-in compiler functions (Slice, JSON, Ownership, File I/O).
   builtins_ = {
     "make", "append", "len", "cap", "copy",
     "move", "clone",
-    "json_push", "json_parse", "json_stringify", "json_type"
+    "json_push", "json_parse", "json_stringify", "json_type",
+    "readFile", "writeFile"
   };
 }
 

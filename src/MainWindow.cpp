@@ -819,7 +819,8 @@ void MainWindow::seedModernPawnSymbols() {
     "int", "float", "bool", "string", "json", "any", "void", "null",
     "owned", "borrowed", "mut", "move", "clone",
     "make", "append", "len", "cap", "copy",
-    "json_push", "json_parse", "json_stringify", "json_type"
+    "json_push", "json_parse", "json_stringify", "json_type",
+    "readFile", "writeFile"
   };
   for (const QString& sym : modernSymbols) {
     if (!predictions_.contains(sym)) {
@@ -839,6 +840,8 @@ void MainWindow::seedModernPawnSymbols() {
   nativeSignatures_.insert("json_parse", "json_parse(raw: string): json");
   nativeSignatures_.insert("json_stringify", "json_stringify(value: json): string");
   nativeSignatures_.insert("json_type", "json_type(value: json): int");
+  nativeSignatures_.insert("readFile", "readFile(path: string): string");
+  nativeSignatures_.insert("writeFile", "writeFile(path: string, content): bool");
 }
 
 int MainWindow::findMatchingBrace(const QString& text, int openBracePos) const {
@@ -1023,7 +1026,26 @@ void MainWindow::indexJsonObject(const QString& text, int openBracePos, const QS
   }
 }
 
-void MainWindow::indexSourceCode(const QString& text, bool fromInclude) {
+void MainWindow::indexEnvContent(const QString& content, const QString& prefix) {
+  QString normalized = content;
+  normalized.replace("\r\n", "\n");
+  normalized.replace("\\n", "\n");
+
+  QStringList lines = normalized.split('\n', Qt::SkipEmptyParts);
+  QRegularExpression keyRe("^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*=");
+  for (const QString& line : lines) {
+    QString trimmed = line.trimmed();
+    if (trimmed.isEmpty() || trimmed.startsWith('#')) {
+      continue;
+    }
+    QRegularExpressionMatch m = keyRe.match(trimmed);
+    if (m.hasMatch()) {
+      jsonMembers_[prefix].insert(m.captured(1));
+    }
+  }
+}
+
+void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QString& baseFilePath) {
   // 1. Parse class declarations: class Name [extends Parent] { ... }
   QRegularExpression classRe("\\bclass\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+([A-Za-z_@][A-Za-z0-9_@]*))?\\s*\\{");
   QRegularExpressionMatchIterator classIt = classRe.globalMatch(text);
@@ -1220,6 +1242,89 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude) {
     }
   }
 
+  // 4b. Track writeFile("file.json", payloadVar) and writeFile(".env", "KEY=VAL\n...")
+  // so readFile(...) can infer schema even before the file exists on disk.
+  QHash<QString, QString> fileWriters;
+  QRegularExpression writeFileRe("\\bwriteFile\\s*\\(\\s*\"([^\"\\r\\n]+)\"\\s*,\\s*([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\)");
+  QRegularExpressionMatchIterator wfIt = writeFileRe.globalMatch(text);
+  while (wfIt.hasNext()) {
+    QRegularExpressionMatch wm = wfIt.next();
+    QString pathKey = wm.captured(1).trimmed().replace('\\', '/').toLower();
+    fileWriters.insert(pathKey, wm.captured(2));
+  }
+
+  QHash<QString, QString> fileLiteralWriters;
+  QRegularExpression writeLitRe("\\bwriteFile\\s*\\(\\s*\"([^\"\\r\\n]+)\"\\s*,\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*\\)");
+  QRegularExpressionMatchIterator wlIt = writeLitRe.globalMatch(text);
+  while (wlIt.hasNext()) {
+    QRegularExpressionMatch wm = wlIt.next();
+    QString pathKey = wm.captured(1).trimmed().replace('\\', '/').toLower();
+    fileLiteralWriters.insert(pathKey, wm.captured(2));
+  }
+
+  // 4c. Infer JSON / .env structure from readFile("data.json") / readFile(".env"):
+  //   new jsonData: json = readFile("data.json");
+  //   new env: json = readFile(".env");
+  //   new env = readFile(".env");
+  QRegularExpression readFileRe(
+    "(?:^|[;}\\n])\\s*(?:(?:new|static|const)\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)"
+    "(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*<[^>]*>)?)?"
+    "\\s*=\\s*(?:json_parse\\s*\\(\\s*)?readFile\\s*\\(\\s*\"([^\"\\r\\n]+)\"\\s*\\)");
+  QRegularExpressionMatchIterator rfIt = readFileRe.globalMatch(text);
+  while (rfIt.hasNext()) {
+    QRegularExpressionMatch rm = rfIt.next();
+    QString varName = rm.captured(1);
+    QString explicitType = rm.captured(2);
+    QString filePathArg = rm.captured(3).trimmed();
+    QString lowerBase = QFileInfo(filePathArg).fileName().toLower();
+    bool isEnvFile = (lowerBase == ".env" || lowerBase.startsWith(".env.") || lowerBase.endsWith(".env"));
+    bool isJsonTarget = (explicitType == "json") ||
+                        (varTypes_.value(varName) == "json") ||
+                        filePathArg.endsWith(".json", Qt::CaseInsensitive) ||
+                        isEnvFile;
+    if (!isJsonTarget) {
+      continue;
+    }
+
+    varTypes_.insert(varName, "json");
+    if (fromInclude) {
+      includedSymbols_.insert(varName);
+    }
+
+    QString resolved = resolveDataFilePath(filePathArg, baseFilePath);
+    if (!resolved.isEmpty()) {
+      QString fileContent = readIncludeCached(resolved);
+      QString trimmed = fileContent.trimmed();
+      if (isEnvFile || (!trimmed.startsWith('{') && !trimmed.startsWith('[') && trimmed.contains('='))) {
+        indexEnvContent(fileContent, varName);
+      } else {
+        int firstBrace = fileContent.indexOf('{');
+        int firstBracket = fileContent.indexOf('[');
+        if (firstBrace >= 0 && (firstBracket < 0 || firstBrace < firstBracket)) {
+          indexJsonObject(fileContent, firstBrace, varName);
+        } else if (firstBracket >= 0) {
+          int objPos = fileContent.indexOf('{', firstBracket);
+          if (objPos >= 0) {
+            indexJsonObject(fileContent, objPos, varName);
+          }
+        }
+      }
+    }
+
+    // Fallback: infer from writeFile("...", payloadVar) or writeFile(".env", "KEY=VAL\n...") in code.
+    QString pathKey = filePathArg;
+    pathKey.replace('\\', '/');
+    pathKey = pathKey.toLower();
+    if (fileWriters.contains(pathKey)) {
+      varAliases_.insert(varName, fileWriters.value(pathKey));
+    } else if (fileLiteralWriters.contains(pathKey)) {
+      QString lit = fileLiteralWriters.value(pathKey);
+      if (isEnvFile || lit.contains('=')) {
+        indexEnvContent(lit, varName);
+      }
+    }
+  }
+
   // 5. Parse user-defined function signatures (stock, public, forward, native, __inline, plain functions).
   static const QSet<QString> nonFuncKeywords = {
     "if", "else", "for", "foreach", "while", "switch", "return", "assert",
@@ -1299,6 +1404,46 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude) {
       dotHistory_[receiver.mid(lastDot + 1)].insert(member);
     }
   }
+}
+
+QString MainWindow::resolveDataFilePath(const QString& relPath, const QString& baseFilePath) const {
+  QString clean = relPath.trimmed();
+  clean.replace('\\', '/');
+  if (clean.isEmpty()) {
+    return QString();
+  }
+
+  if (QFileInfo(clean).isAbsolute()) {
+    QFileInfo fi(clean);
+    return (fi.exists() && fi.isFile()) ? QDir::cleanPath(fi.absoluteFilePath()) : QString();
+  }
+
+  QStringList searchDirs;
+  QString projectRoot = ui_->projectExplorer->rootPath();
+  QString baseDir = baseFilePath.isEmpty() ? QString() : QFileInfo(baseFilePath).absolutePath();
+  QString appDir = QCoreApplication::applicationDirPath();
+
+  // SA-MP / open.mp fopen/readFile defaults to scriptfiles/, plus check relative to file & project root.
+  if (!projectRoot.isEmpty()) {
+    searchDirs << QDir(projectRoot).filePath("scriptfiles");
+    searchDirs << projectRoot;
+  }
+  if (!baseDir.isEmpty()) {
+    searchDirs << QDir(baseDir).filePath("../scriptfiles");
+    searchDirs << baseDir;
+  }
+  searchDirs << QDir(appDir).filePath("../scriptfiles");
+  searchDirs << QDir::current().filePath("scriptfiles");
+  searchDirs << QDir::currentPath();
+
+  for (const QString& dir : searchDirs) {
+    if (dir.isEmpty()) continue;
+    QFileInfo fi(QDir(dir).filePath(clean));
+    if (fi.exists() && fi.isFile()) {
+      return QDir::cleanPath(fi.absoluteFilePath());
+    }
+  }
+  return QString();
 }
 
 QString MainWindow::resolveIncludePath(const QString& includeName, bool isAngled, const QString& baseFilePath) const {
@@ -1438,7 +1583,7 @@ void MainWindow::indexIncludesFor(const QString& text, const QString& baseFilePa
 
     // Recursively index nested includes first so base definitions are available.
     indexIncludesFor(content, resolved, visited, depth + 1);
-    indexSourceCode(content, true);
+    indexSourceCode(content, true, resolved);
   }
 }
 
@@ -1551,9 +1696,10 @@ void MainWindow::rebuildCodeIndex() {
   }
 
   // Then index all open tabs (takes precedence over included files if edited).
-  for (EditorWidget* ed : editors_) {
-    if (ed) {
-      indexSourceCode(ed->toPlainText(), false);
+  for (int i = 0; i < editors_.count(); ++i) {
+    if (editors_[i]) {
+      QString basePath = (i < fileNames_.count()) ? fileNames_[i] : QString();
+      indexSourceCode(editors_[i]->toPlainText(), false, basePath);
     }
   }
 

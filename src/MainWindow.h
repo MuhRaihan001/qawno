@@ -152,13 +152,15 @@ class MainWindow: public QMainWindow {
   void updateGhostTextFromPopup();
   void seedModernPawnSymbols();
   void rebuildCodeIndex();
-  void indexSourceCode(const QString& text, bool fromInclude = false);
+  void indexSourceCode(const QString& text, bool fromInclude = false, const QString& baseFilePath = QString());
   void indexIncludesFor(const QString& text, const QString& baseFilePath, QSet<QString>& visited, int depth);
   QString resolveIncludePath(const QString& includeName, bool isAngled, const QString& baseFilePath) const;
+  QString resolveDataFilePath(const QString& relPath, const QString& baseFilePath) const;
   QString readIncludeCached(const QString& absolutePath);
   void propagateAliases();
   QString resolveExpressionType(const QString& chain) const;
   void indexJsonObject(const QString& text, int openBracePos, const QString& prefix);
+  void indexEnvContent(const QString& content, const QString& prefix);
   int findMatchingBrace(const QString& text, int openBracePos) const;
   QString findEnclosingClass(const QString& text, int pos) const;
   QStringList resolveDotMembers(const QString& text, int dotPos);
