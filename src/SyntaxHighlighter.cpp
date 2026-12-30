@@ -69,7 +69,7 @@ SyntaxHighlighter::SyntaxHighlighter(QObject *parent)
     "@", "@foreign", "@global", "@hook", "@ptask", "@remote",
     "@return", "@task", "@test", "@timer", "_",
     "__addressof", "__emit", "__inline", "__nameof", "__pragma",
-    "assert", "break", "case", "char", "class", "const",
+    "assert", "async", "await", "break", "case", "char", "class", "const",
     "constructor", "continue", "decl", "default", "defer",
     "defined", "delete", "destructor", "do", "else", "enum",
     "exit", "extends", "false", "final", "for", "foreach",
@@ -83,16 +83,18 @@ SyntaxHighlighter::SyntaxHighlighter(QObject *parent)
 
   // Strict types & ownership annotations from modified Pawn compiler.
   types_ = {
-    "int", "float", "bool", "string", "json", "any", "void",
+    "int", "float", "bool", "string", "json", "any", "void", "Task",
     "owned", "borrowed", "mut", "Float"
   };
 
-  // Built-in compiler functions (Slice, JSON, Ownership, File I/O).
+  // Built-in compiler functions (Slice, JSON, Ownership, File I/O, Async/Task).
   builtins_ = {
     "make", "append", "len", "cap", "copy",
     "move", "clone",
     "json_push", "json_parse", "json_stringify", "json_type",
-    "readFile", "writeFile"
+    "readFile", "writeFile", "readFileAsync", "writeFileAsync",
+    "delay", "task_new", "task_resolved", "task_resolve",
+    "task_reject", "task_is_done", "task_is_ok", "task_error"
   };
 }
 

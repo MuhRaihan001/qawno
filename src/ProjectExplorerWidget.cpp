@@ -13,18 +13,26 @@
 // You should have received a copy of the GNU General Public License
 // along with qawno. If not, see <http://www.gnu.org/licenses/>.
 
+#include <functional>
+
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QHash>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -36,6 +44,73 @@
 #include "ProjectExplorerWidget.h"
 
 namespace {
+
+class ExplorerTreeView : public QTreeView {
+ public:
+  std::function<void(const QString &src, const QString &destDir)> onMoveRequested;
+  std::function<void()> onEmptySpaceClicked;
+  std::function<QString()> rootPathProvider;
+
+  explicit ExplorerTreeView(QWidget *parent = nullptr) : QTreeView(parent) {
+    setDragEnabled(true);
+    setAcceptDrops(true);
+    setDropIndicatorShown(true);
+    setDragDropMode(QAbstractItemView::DragDrop);
+    setDefaultDropAction(Qt::MoveAction);
+  }
+
+ protected:
+  void mousePressEvent(QMouseEvent *event) override {
+    QModelIndex idx = indexAt(event->pos());
+    if (!idx.isValid() && onEmptySpaceClicked) {
+      onEmptySpaceClicked();
+    }
+    QTreeView::mousePressEvent(event);
+  }
+
+  void dragEnterEvent(QDragEnterEvent *event) override {
+    if (event->mimeData()->hasUrls()) {
+      event->acceptProposedAction();
+      return;
+    }
+    QTreeView::dragEnterEvent(event);
+  }
+
+  void dragMoveEvent(QDragMoveEvent *event) override {
+    if (event->mimeData()->hasUrls()) {
+      event->acceptProposedAction();
+      return;
+    }
+    QTreeView::dragMoveEvent(event);
+  }
+
+  void dropEvent(QDropEvent *event) override {
+    if (!event->mimeData()->hasUrls() || !onMoveRequested || !model()) {
+      QTreeView::dropEvent(event);
+      return;
+    }
+    QFileSystemModel *fsModel = qobject_cast<QFileSystemModel *>(model());
+    if (!fsModel) return;
+
+    QModelIndex targetIdx = indexAt(event->pos());
+    QString destDir;
+    if (targetIdx.isValid()) {
+      QString p = fsModel->filePath(targetIdx);
+      destDir = fsModel->isDir(targetIdx) ? p : QFileInfo(p).absolutePath();
+    } else if (rootPathProvider) {
+      destDir = rootPathProvider();
+    }
+
+    if (destDir.isEmpty()) return;
+
+    for (const QUrl &url : event->mimeData()->urls()) {
+      if (url.isLocalFile()) {
+        onMoveRequested(url.toLocalFile(), destDir);
+      }
+    }
+    event->acceptProposedAction();
+  }
+};
 
 class MaterialIconProvider : public QFileIconProvider {
  public:
@@ -146,7 +221,8 @@ class MaterialIconProvider : public QFileIconProvider {
   QIcon fileIcon(const QString &fileName, const QString &ext) const {
     QString special;
     if (fileName == "readme.md" || fileName == "license.txt" || fileName == "license" ||
-        fileName.startsWith(".git")) {
+        fileName.startsWith(".git") || fileName == ".env" || fileName.startsWith(".env.") ||
+        fileName.endsWith("ignore") || fileName.startsWith('.')) {
       special = fileName;
     }
     QString key = "file:" + ext + ":" + special;
@@ -208,6 +284,65 @@ class MaterialIconProvider : public QFileIconProvider {
       p.drawLine(QPointF(6.0, 4.0), QPointF(8.5, 6.5));
       p.drawLine(QPointF(8.5, 6.5), QPointF(8.5, 11.2));
       p.drawLine(QPointF(8.5, 6.5), QPointF(11.0, 9.0));
+    } else if (fileName == ".env" || fileName.startsWith(".env.") || ext == "env") {
+      // Clean yellow tune/sliders icon (classic Material .env icon)
+      QColor envColor(0xFBC02D);
+      p.setPen(QPen(envColor, 1.35, Qt::SolidLine, Qt::RoundCap));
+      p.drawLine(QPointF(2.2, 4.2), QPointF(13.8, 4.2));
+      p.drawLine(QPointF(2.2, 8.0), QPointF(13.8, 8.0));
+      p.drawLine(QPointF(2.2, 11.8), QPointF(13.8, 11.8));
+      p.setBrush(envColor);
+      p.setPen(Qt::NoPen);
+      p.drawEllipse(QPointF(5.5, 4.2), 1.6, 1.6);
+      p.drawEllipse(QPointF(10.8, 8.0), 1.6, 1.6);
+      p.drawEllipse(QPointF(6.8, 11.8), 1.6, 1.6);
+    } else if (fileName == ".pawnignore" || fileName.endsWith("ignore")) {
+      // Clean ignore circle-slash icon (amber-orange accent for .pawnignore, slate for other *ignore)
+      QColor ignColor = (fileName == ".pawnignore") ? QColor(0xEF6C00) : QColor(0x90A4AE);
+      p.setPen(QPen(ignColor, 1.5, Qt::SolidLine, Qt::RoundCap));
+      p.setBrush(Qt::NoBrush);
+      p.drawEllipse(QPointF(8.0, 8.0), 5.4, 5.4);
+      p.drawLine(QPointF(4.3, 4.3), QPointF(11.7, 11.7));
+    } else if (fileName.startsWith('.') || ext == "ini" || ext == "cfg" || ext == "conf" || ext == "toml") {
+      // Clean minimal gear/settings icon for dotfiles (.editorconfig, .prettierrc, etc.) and config files
+      QColor cfgColor = fileName.startsWith('.') ? QColor(0x90A4AE) : QColor(0x64B5F6);
+      p.setPen(QPen(cfgColor, 1.5, Qt::SolidLine, Qt::RoundCap));
+      p.setBrush(Qt::NoBrush);
+      p.drawEllipse(QPointF(8.0, 8.0), 3.2, 3.2);
+      // 4 cardinal + 4 diagonal gear teeth
+      p.drawLine(QPointF(8.0, 2.2), QPointF(8.0, 4.0));
+      p.drawLine(QPointF(8.0, 12.0), QPointF(8.0, 13.8));
+      p.drawLine(QPointF(2.2, 8.0), QPointF(4.0, 8.0));
+      p.drawLine(QPointF(12.0, 8.0), QPointF(13.8, 8.0));
+      p.drawLine(QPointF(3.9, 3.9), QPointF(5.2, 5.2));
+      p.drawLine(QPointF(10.8, 10.8), QPointF(12.1, 12.1));
+      p.drawLine(QPointF(12.1, 3.9), QPointF(10.8, 5.2));
+      p.drawLine(QPointF(5.2, 10.8), QPointF(3.9, 12.1));
+    } else if (ext == "yml" || ext == "yaml") {
+      // Clean purple YAML bars icon
+      QColor ymlColor(0xBA68C8);
+      p.setPen(QPen(ymlColor, 1.5, Qt::SolidLine, Qt::RoundCap));
+      p.drawLine(QPointF(3.0, 4.2), QPointF(13.0, 4.2));
+      p.drawLine(QPointF(5.5, 8.0), QPointF(13.0, 8.0));
+      p.drawLine(QPointF(5.5, 11.8), QPointF(11.0, 11.8));
+    } else if (ext == "sh" || ext == "bat" || ext == "cmd" || ext == "ps1") {
+      // Clean teal terminal >_ icon
+      QColor shColor(0x55C4B0);
+      p.setPen(QPen(shColor, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      p.setBrush(Qt::NoBrush);
+      p.drawRoundedRect(QRectF(2.0, 2.8, 12.0, 10.4), 1.5, 1.5);
+      p.drawLine(QPointF(4.5, 6.2), QPointF(7.0, 8.0));
+      p.drawLine(QPointF(7.0, 8.0), QPointF(4.5, 9.8));
+      p.drawLine(QPointF(8.2, 10.0), QPointF(11.4, 10.0));
+    } else if (ext == "amx") {
+      // Clean compiled AMX binary badge
+      QColor amxColor(0xFF8A65);
+      p.setPen(QPen(amxColor, 1.3));
+      p.setBrush(Qt::NoBrush);
+      p.drawRoundedRect(QRectF(2.4, 2.4, 11.2, 11.2), 1.8, 1.8);
+      p.setFont(QFont("Consolas", 5, QFont::Bold));
+      p.setPen(amxColor);
+      p.drawText(QRectF(2.0, 2.0, 12.0, 12.0), Qt::AlignCenter, "AMX");
     } else if (fileName == "readme.md") {
       // Blue info circle 'i'
       p.setPen(Qt::NoPen);
@@ -310,13 +445,15 @@ ProjectExplorerWidget::ProjectExplorerWidget(QWidget *parent)
     emptyPage_(new QWidget(stack_)),
     emptyLabel_(new QLabel(tr("You have not yet opened a folder."), emptyPage_)),
     openFolderButton_(new QPushButton(tr("Open Folder"), emptyPage_)),
-    treeView_(new QTreeView(stack_)),
+    treeView_(new ExplorerTreeView(stack_)),
     model_(new QFileSystemModel(this))
 {
   setMinimumWidth(160);
 
-  // Header bar (VSCode-style).
+  // Header bar (VSCode-style). Clicking project name returns selection to root.
   headerWidget_->setObjectName(QString::fromUtf8("explorerHeader"));
+  headerWidget_->setAcceptDrops(true);
+  headerWidget_->installEventFilter(this);
   QHBoxLayout *headerLayout = new QHBoxLayout(headerWidget_);
   headerLayout->setContentsMargins(8, 4, 4, 4);
   headerLayout->setSpacing(2);
@@ -326,6 +463,8 @@ ProjectExplorerWidget::ProjectExplorerWidget(QWidget *parent)
   titleFont.setPointSize(titleFont.pointSize() > 1 ? titleFont.pointSize() - 1 : titleFont.pointSize());
   titleLabel_->setFont(titleFont);
   titleLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  titleLabel_->setCursor(Qt::PointingHandCursor);
+  titleLabel_->installEventFilter(this);
 
   newFileButton_->setIcon(style()->standardIcon(QStyle::SP_FileIcon));
   newFileButton_->setToolTip(tr("New File..."));
@@ -377,8 +516,33 @@ ProjectExplorerWidget::ProjectExplorerWidget(QWidget *parent)
   treeView_->setUniformRowHeights(true);
   treeView_->setEditTriggers(QAbstractItemView::NoEditTriggers);
   treeView_->setContextMenuPolicy(Qt::CustomContextMenu);
-  treeView_->setAcceptDrops(false);
   treeView_->setFrameShape(QFrame::NoFrame);
+
+  if (auto *etv = static_cast<ExplorerTreeView *>(treeView_)) {
+    etv->rootPathProvider = [this]() { return rootPath_; };
+    etv->onEmptySpaceClicked = [this]() { selectRoot(); };
+    etv->onMoveRequested = [this](const QString &src, const QString &destDir) {
+      moveItemToDirectory(src, destDir);
+    };
+  }
+
+  // VSCode-style inline creation widget (overlaid inside tree viewport).
+  inlineCreateWidget_ = new QWidget(treeView_->viewport());
+  inlineCreateWidget_->setObjectName("inlineCreateWidget");
+  QHBoxLayout *icLayout = new QHBoxLayout(inlineCreateWidget_);
+  icLayout->setContentsMargins(4, 1, 4, 1);
+  icLayout->setSpacing(6);
+  inlineCreateIcon_ = new QLabel(inlineCreateWidget_);
+  inlineCreateIcon_->setFixedSize(16, 16);
+  inlineCreateEdit_ = new QLineEdit(inlineCreateWidget_);
+  inlineCreateEdit_->setObjectName("inlineCreateEdit");
+  inlineCreateEdit_->installEventFilter(this);
+  icLayout->addWidget(inlineCreateIcon_);
+  icLayout->addWidget(inlineCreateEdit_, 1);
+  inlineCreateWidget_->hide();
+
+  connect(inlineCreateEdit_, &QLineEdit::returnPressed,
+          this, &ProjectExplorerWidget::commitInlineCreate);
 
   stack_->addWidget(emptyPage_);
   stack_->addWidget(treeView_);
@@ -484,10 +648,78 @@ void ProjectExplorerWidget::selectFile(const QString &filePath) {
   treeView_->scrollTo(idx);
 }
 
+void ProjectExplorerWidget::selectRoot() {
+  if (rootPath_.isEmpty()) return;
+  cancelInlineCreate();
+  treeView_->clearSelection();
+  treeView_->setCurrentIndex(QModelIndex());
+  treeView_->scrollToTop();
+  emit statusMessageRequested(tr("Target folder: %1 (root)").arg(QFileInfo(rootPath_).fileName()));
+}
+
+bool ProjectExplorerWidget::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == titleLabel_ && event->type() == QEvent::MouseButtonPress) {
+    QMouseEvent *me = static_cast<QMouseEvent *>(event);
+    if (me->button() == Qt::LeftButton && !rootPath_.isEmpty()) {
+      selectRoot();
+      return true;
+    }
+  }
+
+  if (watched == headerWidget_) {
+    if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove) {
+      QDropEvent *de = static_cast<QDropEvent *>(event);
+      if (de->mimeData()->hasUrls() && !rootPath_.isEmpty()) {
+        de->acceptProposedAction();
+        return true;
+      }
+    } else if (event->type() == QEvent::Drop) {
+      QDropEvent *de = static_cast<QDropEvent *>(event);
+      if (de->mimeData()->hasUrls() && !rootPath_.isEmpty()) {
+        for (const QUrl &url : de->mimeData()->urls()) {
+          if (url.isLocalFile()) {
+            moveItemToDirectory(url.toLocalFile(), rootPath_);
+          }
+        }
+        de->acceptProposedAction();
+        return true;
+      }
+    }
+  }
+
+  if (watched == inlineCreateEdit_) {
+    if (event->type() == QEvent::KeyPress) {
+      QKeyEvent *ke = static_cast<QKeyEvent *>(event);
+      if (ke->key() == Qt::Key_Escape) {
+        cancelInlineCreate();
+        return true;
+      }
+    } else if (event->type() == QEvent::FocusOut) {
+      cancelInlineCreate();
+    }
+  }
+
+  return QWidget::eventFilter(watched, event);
+}
+
 void ProjectExplorerWidget::setTheme(AppTheme theme) {
   theme_ = theme;
   darkMode_ = Theme::isDark(theme);
-  setStyleSheet(Theme::projectExplorerStyleSheet(theme));
+  QString extra;
+  if (theme == AppTheme::QawnoModern) {
+    extra =
+      "#inlineCreateWidget { background-color: #20232B; }"
+      "#inlineCreateEdit { background-color: #17191F; color: #D9DEE8; border: 1px solid #8B9CF7; border-radius: 3px; padding: 2px 6px; }";
+  } else if (theme == AppTheme::NativeDark) {
+    extra =
+      "#inlineCreateWidget { background-color: #21252B; }"
+      "#inlineCreateEdit { background-color: #1D1F23; color: #E0E0E0; border: 1px solid #007ACC; border-radius: 2px; padding: 2px 6px; }";
+  } else {
+    extra =
+      "#inlineCreateWidget { background-color: #F3F3F3; }"
+      "#inlineCreateEdit { background-color: #FFFFFF; color: #222222; border: 1px solid #007ACC; border-radius: 2px; padding: 2px 6px; }";
+  }
+  setStyleSheet(Theme::projectExplorerStyleSheet(theme) + extra);
 }
 
 void ProjectExplorerWidget::toggleDarkMode(bool darkMode) {
@@ -622,16 +854,82 @@ QString ProjectExplorerWidget::targetDirectoryForIndex(const QModelIndex &index)
 }
 
 void ProjectExplorerWidget::createNewFileIn(const QString &dirPath) {
-  bool ok = false;
-  QString name = QInputDialog::getText(
-    this,
-    tr("New File"),
-    tr("File name:"),
-    QLineEdit::Normal,
-    QString(),
-    &ok).trimmed();
+  showInlineCreate(dirPath, false);
+}
 
-  if (!ok || name.isEmpty()) {
+void ProjectExplorerWidget::createNewFolderIn(const QString &dirPath) {
+  showInlineCreate(dirPath, true);
+}
+
+void ProjectExplorerWidget::showInlineCreate(const QString &dirPath, bool isFolder) {
+  if (dirPath.isEmpty() || !inlineCreateWidget_) return;
+
+  inlineCreateDir_ = QDir::cleanPath(dirPath);
+  inlineCreateIsFolder_ = isFolder;
+
+  QIcon icon = isFolder
+    ? style()->standardIcon(QStyle::SP_DirIcon)
+    : style()->standardIcon(QStyle::SP_FileIcon);
+  inlineCreateIcon_->setPixmap(icon.pixmap(14, 14));
+  inlineCreateEdit_->clear();
+  inlineCreateEdit_->setPlaceholderText(isFolder ? tr("New folder name...") : tr("New file name..."));
+
+  int y = 2;
+  int indentX = 8;
+  QString cleanRoot = QDir::cleanPath(rootPath_);
+  if (inlineCreateDir_.compare(cleanRoot, Qt::CaseInsensitive) != 0) {
+    QModelIndex dirIdx = model_->index(inlineCreateDir_);
+    if (dirIdx.isValid()) {
+      treeView_->expand(dirIdx);
+      treeView_->scrollTo(dirIdx);
+      QRect r = treeView_->visualRect(dirIdx);
+      if (r.isValid()) {
+        y = r.bottom() + 1;
+        indentX = r.left() + treeView_->indentation();
+      }
+    }
+  }
+
+  int rowH = 26;
+  int availW = qMax(120, treeView_->viewport()->width() - indentX - 6);
+  if (y + rowH > treeView_->viewport()->height()) {
+    y = qMax(2, treeView_->viewport()->height() - rowH - 2);
+  }
+  inlineCreateWidget_->setGeometry(indentX, y, availW, rowH);
+  inlineCreateWidget_->show();
+  inlineCreateWidget_->raise();
+  inlineCreateEdit_->setFocus(Qt::OtherFocusReason);
+}
+
+void ProjectExplorerWidget::cancelInlineCreate() {
+  if (inlineCreateWidget_ && inlineCreateWidget_->isVisible()) {
+    inlineCreateWidget_->hide();
+    inlineCreateEdit_->clear();
+  }
+}
+
+void ProjectExplorerWidget::commitInlineCreate() {
+  QString name = inlineCreateEdit_->text().trimmed();
+  QString dirPath = inlineCreateDir_;
+  bool isFolder = inlineCreateIsFolder_;
+  cancelInlineCreate();
+
+  if (name.isEmpty() || dirPath.isEmpty()) {
+    return;
+  }
+
+  if (isFolder) {
+    QDir dir(dirPath);
+    if (!dir.mkpath(name)) {
+      QMessageBox::critical(this, QCoreApplication::applicationName(),
+                            tr("Could not create folder \"%1\".").arg(name));
+      return;
+    }
+    QModelIndex idx = model_->index(dir.filePath(name));
+    if (idx.isValid()) {
+      treeView_->expand(idx.parent());
+      treeView_->setCurrentIndex(idx);
+    }
     return;
   }
 
@@ -655,32 +953,46 @@ void ProjectExplorerWidget::createNewFileIn(const QString &dirPath) {
   selectFile(fullPath);
 }
 
-void ProjectExplorerWidget::createNewFolderIn(const QString &dirPath) {
-  bool ok = false;
-  QString name = QInputDialog::getText(
-    this,
-    tr("New Folder"),
-    tr("Folder name:"),
-    QLineEdit::Normal,
-    QString(),
-    &ok).trimmed();
-
-  if (!ok || name.isEmpty()) {
+void ProjectExplorerWidget::moveItemToDirectory(const QString &srcPath, const QString &destDir) {
+  QFileInfo srcInfo(srcPath);
+  QFileInfo destDirInfo(destDir);
+  if (!srcInfo.exists() || !destDirInfo.exists() || !destDirInfo.isDir()) {
     return;
   }
 
-  QDir dir(dirPath);
-  if (!dir.mkpath(name)) {
+  QString cleanSrc = QDir::cleanPath(srcInfo.absoluteFilePath());
+  QString cleanDestDir = QDir::cleanPath(destDirInfo.absoluteFilePath());
+  QString cleanSrcParent = QDir::cleanPath(srcInfo.absolutePath());
+
+  if (cleanSrcParent.compare(cleanDestDir, Qt::CaseInsensitive) == 0) {
+    return; // Already in target directory
+  }
+
+  // Prevent moving a folder into itself or its own descendant.
+  if (srcInfo.isDir() &&
+      (cleanDestDir.compare(cleanSrc, Qt::CaseInsensitive) == 0 ||
+       cleanDestDir.startsWith(cleanSrc + "/", Qt::CaseInsensitive))) {
+    emit statusMessageRequested(tr("Cannot move a folder into itself."));
+    return;
+  }
+
+  QString destPath = QDir::cleanPath(QDir(cleanDestDir).filePath(srcInfo.fileName()));
+  if (QFileInfo::exists(destPath)) {
+    QMessageBox::warning(this, QCoreApplication::applicationName(),
+                         tr("A file or folder named \"%1\" already exists in \"%2\".")
+                           .arg(srcInfo.fileName(), destDirInfo.fileName()));
+    return;
+  }
+
+  if (!QDir().rename(cleanSrc, destPath)) {
     QMessageBox::critical(this, QCoreApplication::applicationName(),
-                          tr("Could not create folder \"%1\".").arg(name));
+                          tr("Could not move \"%1\" to \"%2\".").arg(srcInfo.fileName(), destDirInfo.fileName()));
     return;
   }
 
-  QModelIndex idx = model_->index(dir.filePath(name));
-  if (idx.isValid()) {
-    treeView_->expand(idx.parent());
-    treeView_->setCurrentIndex(idx);
-  }
+  emit fileRenamed(cleanSrc, destPath);
+  emit statusMessageRequested(tr("Moved %1 to %2").arg(srcInfo.fileName(), destDirInfo.fileName()));
+  selectFile(destPath);
 }
 
 void ProjectExplorerWidget::renameItem(const QModelIndex &index) {

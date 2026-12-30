@@ -898,13 +898,16 @@ void MainWindow::onPopupItemActivated(QListWidgetItem* item) {
 void MainWindow::seedModernPawnSymbols() {
   static const QStringList modernSymbols = {
     "class", "interface", "extends", "implements", "virtual", "override",
+    "async", "await", "Task",
     "constructor", "destructor", "private", "public",
     "this", "super", "delete", "namespace", "using", "__inline",
     "int", "float", "bool", "string", "json", "any", "void", "null",
     "owned", "borrowed", "mut", "move", "clone",
     "make", "append", "len", "cap", "copy",
     "json_push", "json_parse", "json_stringify", "json_type",
-    "readFile", "writeFile"
+    "readFile", "writeFile", "readFileAsync", "writeFileAsync",
+    "delay", "task_new", "task_resolved", "task_resolve",
+    "task_reject", "task_is_done", "task_is_ok", "task_error"
   };
   for (const QString& sym : modernSymbols) {
     if (!predictions_.contains(sym)) {
@@ -926,6 +929,16 @@ void MainWindow::seedModernPawnSymbols() {
   nativeSignatures_.insert("json_type", "json_type(value: json): int");
   nativeSignatures_.insert("readFile", "readFile(path: string): string");
   nativeSignatures_.insert("writeFile", "writeFile(path: string, content): bool");
+  nativeSignatures_.insert("readFileAsync", "readFileAsync(path: string): Task");
+  nativeSignatures_.insert("writeFileAsync", "writeFileAsync(path: string, content): Task");
+  nativeSignatures_.insert("delay", "delay(ms: int): Task");
+  nativeSignatures_.insert("task_new", "task_new(): Task");
+  nativeSignatures_.insert("task_resolved", "task_resolved(val): Task");
+  nativeSignatures_.insert("task_resolve", "task_resolve(t: Task, val): bool");
+  nativeSignatures_.insert("task_reject", "task_reject(t: Task, msg: string): bool");
+  nativeSignatures_.insert("task_is_done", "task_is_done(t: Task): bool");
+  nativeSignatures_.insert("task_is_ok", "task_is_ok(t: Task): bool");
+  nativeSignatures_.insert("task_error", "task_error(t: Task): string");
 }
 
 int MainWindow::findMatchingBrace(const QString& text, int openBracePos) const {
@@ -1219,8 +1232,8 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
       }
     }
 
-    // Methods inside class (including virtual / override modifiers).
-    static const QRegularExpression methodRe("(?:^|[;}\\n])\\s*(?:(?:public|private|static|stock|virtual|override)\\s+)*([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)\\s*(?::\\s*([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?))?\\s*\\{");
+    // Methods inside class (including virtual / override / async modifiers).
+    static const QRegularExpression methodRe("(?:^|[;}\\n])\\s*(?:(?:public|private|static|stock|virtual|override|async)\\s+)*([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)\\s*(?::\\s*([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?))?\\s*\\{");
     QRegularExpressionMatchIterator methIt = methodRe.globalMatch(topLevel);
     while (methIt.hasNext()) {
       QRegularExpressionMatch mm = methIt.next();
@@ -1242,7 +1255,7 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
     }
 
     // Fields inside class: [public|private|const] fieldName: TypeName
-    QRegularExpression fieldRe("(?:^|[;}\\n])\\s*(?:public\\s+|private\\s+|const\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)");
+    static const QRegularExpression fieldRe("(?:^|[;}\\n])\\s*(?:public\\s+|private\\s+|const\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)");
     QRegularExpressionMatchIterator fieldIt = fieldRe.globalMatch(topLevel);
     while (fieldIt.hasNext()) {
       QRegularExpressionMatch fm = fieldIt.next();
@@ -1263,7 +1276,7 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
   }
 
   // 2. Parse namespaces: namespace Name { ... }
-  QRegularExpression nsRe("\\bnamespace\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\{");
+  static const QRegularExpression nsRe("\\bnamespace\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\{");
   QRegularExpressionMatchIterator nsIt = nsRe.globalMatch(text);
   while (nsIt.hasNext()) {
     QRegularExpressionMatch m = nsIt.next();
@@ -1277,7 +1290,7 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
       continue;
     }
     QString body = text.mid(openPos + 1, closePos - openPos - 1);
-    QRegularExpression declRe("\\b(?:stock|public|const|new|class|forward|native)\\s+(?:[A-Za-z_@][A-Za-z0-9_@]*:)?([A-Za-z_@][A-Za-z0-9_@]*)");
+    static const QRegularExpression declRe("\\b(?:stock|public|const|new|class|interface|forward|native)\\s+(?:[A-Za-z_@][A-Za-z0-9_@]*:)?([A-Za-z_@][A-Za-z0-9_@]*)");
     QRegularExpressionMatchIterator declIt = declRe.globalMatch(body);
     while (declIt.hasNext()) {
       QString memberName = declIt.next().captured(1);
@@ -1290,9 +1303,9 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
 
   // 3. Parse typed variables & parameters: name: TypeName[<owned|borrowed...>]
   static const QSet<QString> builtinTypes = {
-    "int", "float", "bool", "string", "json", "any", "Float"
+    "int", "float", "bool", "string", "json", "any", "Task", "Float"
   };
-  QRegularExpression varRe("\\b(?:new\\s+|static\\s+|const\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*<[^>]*>)?");
+  static const QRegularExpression varRe("\\b(?:new\\s+|static\\s+|const\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*<[^>]*>)?");
   QRegularExpressionMatchIterator varIt = varRe.globalMatch(text);
   while (varIt.hasNext()) {
     QRegularExpressionMatch m = varIt.next();
@@ -1312,7 +1325,7 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
   }
 
   // 3b. Parse untyped `new var = new ClassName(...)` instantiations.
-  QRegularExpression newObjRe("\\b(?:new|static)\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?)?\\s*=\\s*new\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(");
+  static const QRegularExpression newObjRe("\\b(?:new|static)\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?)?\\s*=\\s*new\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(");
   QRegularExpressionMatchIterator newObjIt = newObjRe.globalMatch(text);
   while (newObjIt.hasNext()) {
     QRegularExpressionMatch m = newObjIt.next();
@@ -1323,19 +1336,13 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
   }
 
   // 3c. Parse variable aliases, borrows, moves, clones, and assignments:
-  //   new readData: json<borrowed, const> = Mydata;
-  //   new editable: Item<borrowed, mut> = &mut item;
-  //   new backup: json<owned> = clone(Mydata);
-  //   new moved: Report<owned> = move(source);
-  //   new sub = order.customer;
-  //   readData = Mydata;
-  QRegularExpression aliasRe(
+  static const QRegularExpression aliasRe(
     "(?:^|[;}\\n])\\s*(?:(?:new|static|const)\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)"
     "(?:\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?)?"
     "\\s*=\\s*(?:&\\s*mut\\s+|(?:move|clone)\\s*\\(\\s*)?"
     "([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*\\[[^\\]]*\\])?(?:\\.[A-Za-z_@][A-Za-z0-9_@]*(?:\\s*\\[[^\\]]*\\])?)*)"
-    "\\s*\\)?\\s*;");
-  QRegularExpression aliasBracketStrip("\\s*\\[[^\\]]*\\]");
+    "\\s*\\)?\\s*(?:;|\\r?\\n|$)");
+  static const QRegularExpression aliasBracketStrip("\\s*\\[[^\\]]*\\]");
   static const QSet<QString> nonAliasValues = {
     "true", "false", "null", "new", "return", "delete"
   };
@@ -1354,8 +1361,11 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
     }
   }
 
-  // 4. Parse JSON object literals: new varName: json[<...>] = { ... }
-  QRegularExpression jsonRe("\\b([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*json(?:\\s*<[^>]*>)?\\s*=\\s*\\{");
+  // 4. Parse JSON object literals:
+  //    new varName: json[<...>] = { ... }
+  //    new varName: json[<...>] { ... }  (without '=')
+  //    varName = { ... } (when varName is typed as json)
+  static const QRegularExpression jsonRe("\\b([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*json(?:\\s*<[^>]*>)?\\s*(?:=\\s*)?\\{");
   QRegularExpressionMatchIterator jsonIt = jsonRe.globalMatch(text);
   while (jsonIt.hasNext()) {
     QRegularExpressionMatch m = jsonIt.next();
@@ -1364,6 +1374,16 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
     indexJsonObject(text, openPos, varName);
     if (fromInclude) {
       includedSymbols_.insert(varName);
+    }
+  }
+  static const QRegularExpression jsonAssignRe("(?:^|[;}\\n])\\s*([A-Za-z_@][A-Za-z0-9_@]*)\\s*=\\s*\\{");
+  QRegularExpressionMatchIterator jsonAssignIt = jsonAssignRe.globalMatch(text);
+  while (jsonAssignIt.hasNext()) {
+    QRegularExpressionMatch m = jsonAssignIt.next();
+    QString varName = m.captured(1);
+    if (varTypes_.value(varName) == "json") {
+      int openPos = m.capturedEnd() - 1;
+      indexJsonObject(text, openPos, varName);
     }
   }
 
@@ -1391,10 +1411,10 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
   //   new jsonData: json = readFile("data.json");
   //   new env: json = readFile(".env");
   //   new env = readFile(".env");
-  QRegularExpression readFileRe(
+  static const QRegularExpression readFileRe(
     "(?:^|[;}\\n])\\s*(?:(?:new|static|const)\\s+)?([A-Za-z_@][A-Za-z0-9_@]*)"
     "(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*<[^>]*>)?)?"
-    "\\s*=\\s*(?:json_parse\\s*\\(\\s*)?readFile\\s*\\(\\s*\"([^\"\\r\\n]+)\"\\s*\\)");
+    "\\s*=\\s*(?:await\\s+)?(?:json_parse\\s*\\(\\s*)?readFile(?:Async)?\\s*\\(\\s*\"([^\"\\r\\n]+)\"\\s*\\)");
   QRegularExpressionMatchIterator rfIt = readFileRe.globalMatch(text);
   while (rfIt.hasNext()) {
     QRegularExpressionMatch rm = rfIt.next();
@@ -1455,7 +1475,7 @@ void MainWindow::indexSourceCode(const QString& text, bool fromInclude, const QS
     "if", "else", "for", "foreach", "while", "switch", "return", "assert",
     "sizeof", "tagof", "defined", "constructor", "destructor", "catch"
   };
-  QRegularExpression funcSigRe("(?:^|[;}\\n])\\s*(?:(?:stock|public|forward|static|native|private|__inline)\\s+)*(?:([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?))?\\s*(?:\\{|;)");
+  static const QRegularExpression funcSigRe("(?:^|[;}\\n])\\s*(?:(?:stock|public|forward|static|native|private|async|__inline)\\s+)*(?:([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*(?:\\s*<[^>]*>)?))?\\s*(?:\\{|;)");
   QRegularExpressionMatchIterator funcIt = funcSigRe.globalMatch(text);
   while (funcIt.hasNext()) {
     QRegularExpressionMatch fm = funcIt.next();
@@ -2131,7 +2151,7 @@ QStringList MainWindow::resolveIncludeCompletions(const QString& typedPath, bool
 
 QStringList MainWindow::resolveTypeCompletions(bool isReturnType) const {
   QStringList types;
-  types << "int" << "float" << "bool" << "string" << "json" << "any";
+  types << "int" << "float" << "bool" << "string" << "json" << "Task" << "any";
   if (isReturnType) {
     types << "void";
   }
@@ -2385,6 +2405,13 @@ void MainWindow::on_editor_textChanged() {
   bool isNamespaceContext = (memberStart >= 2 && data[memberStart - 1] == ':' && data[memberStart - 2] == ':');
 
   if (isDotContext || isNamespaceContext) {
+    // Fast current-file-only index so freshly typed JSON, Class, Interface,
+    // borrowed/moved/cloned aliases, and namespaces appear immediately on `.` or `::`
+    // without re-scanning external #include files.
+    int curIdx = getCurrentIndex();
+    QString curFile = (curIdx >= 0 && curIdx < fileNames_.count()) ? fileNames_[curIdx] : QString();
+    indexSourceCode(text, false, curFile);
+    propagateAliases();
     if (codeIndexTimer_) codeIndexTimer_->start();
     QString prefix = text.mid(memberStart, pos - memberStart);
     QStringList allMembers = isDotContext
@@ -3559,6 +3586,20 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
       } else if (popup_ || (getCurrentEditor() && getCurrentEditor()->hasGhostText())) {
         // Accept VSCode-style inline recommendation or popup item with Tab.
         replaceSuggestion();
+        return true;
+      }
+      break;
+    case Qt::Key_Plus:
+    case Qt::Key_Equal:
+      if (static_cast<QKeyEvent*>(event)->modifiers() & Qt::ControlModifier) {
+        zoomEditors(1);
+        return true;
+      }
+      break;
+    case Qt::Key_Minus:
+    case Qt::Key_Underscore:
+      if (static_cast<QKeyEvent*>(event)->modifiers() & Qt::ControlModifier) {
+        zoomEditors(-1);
         return true;
       }
       break;
@@ -4742,6 +4783,8 @@ void MainWindow::createTab(const QString& title, const QString& tooltip) {
   });
   connect(editor, &EditorWidget::goToDefinitionRequested,
           this, &MainWindow::goToDefinitionForSymbol);
+  connect(editor, &EditorWidget::zoomRequested,
+          this, &MainWindow::zoomEditors);
   editors_.push_back(editor);
   editor->focusWidget();
   connect(editor, SIGNAL(textChanged()), SLOT(on_editor_textChanged()));
@@ -5111,6 +5154,9 @@ void MainWindow::on_actionCommandPalette_triggered() {
   cmds.append({ tr("Show Include Dependencies"), "View", "", nullptr, [this]() { showSidebarPage(4, false); } });
   cmds.append({ tr("Show Problems Panel"), "View", "", nullptr, [this]() { showBottomTab(1); } });
   cmds.append({ tr("Show References Panel"), "View", "", nullptr, [this]() { showBottomTab(2); } });
+  cmds.append({ tr("Zoom In"), "View", "Ctrl++", nullptr, [this]() { zoomEditors(1); } });
+  cmds.append({ tr("Zoom Out"), "View", "Ctrl+-", nullptr, [this]() { zoomEditors(-1); } });
+  cmds.append({ tr("Reset Zoom"), "View", "", nullptr, [this]() { resetEditorZoom(); } });
 
   addAction("Theme", ui_->actionThemeNativeLight);
   addAction("Theme", ui_->actionThemeNativeDark);
@@ -5204,4 +5250,43 @@ void MainWindow::autoSaveModifiedTabs() {
   if (anySaved) {
     updateTitle();
   }
+}
+
+void MainWindow::zoomEditors(int deltaPoints) {
+  EditorWidget* cur = getCurrentEditor();
+  if (!cur) return;
+
+  QFont font = cur->font();
+  int curSize = font.pointSize();
+  if (curSize <= 0) curSize = 10;
+  int newSize = qBound(7, curSize + deltaPoints, 36);
+  if (newSize == curSize) return;
+
+  font.setPointSize(newSize);
+  for (EditorWidget* ed : editors_) {
+    if (ed) {
+      ed->setFont(font);
+      ed->setTabWidth(ed->tabWidth());
+    }
+  }
+  QSettings settings;
+  settings.setValue("EditorFont", font.toString());
+  statusBar()->showMessage(tr("Editor font size: %1pt").arg(newSize), 2000);
+}
+
+void MainWindow::resetEditorZoom() {
+  EditorWidget* cur = getCurrentEditor();
+  if (!cur) return;
+
+  QFont font = cur->font();
+  font.setPointSize(10);
+  for (EditorWidget* ed : editors_) {
+    if (ed) {
+      ed->setFont(font);
+      ed->setTabWidth(ed->tabWidth());
+    }
+  }
+  QSettings settings;
+  settings.setValue("EditorFont", font.toString());
+  statusBar()->showMessage(tr("Editor font size reset to 10pt"), 2000);
 }

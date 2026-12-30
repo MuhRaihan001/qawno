@@ -165,6 +165,8 @@ class MainWindow: public QMainWindow {
   };
 
   void openFolder(const QString& dirPath);
+  void zoomEditors(int deltaPoints);
+  void resetEditorZoom();
   void autoSaveModifiedTabs();
   void setupIntelligencePanels();
   void refreshIntelligenceForCurrentFile(bool includeRecursive = false);

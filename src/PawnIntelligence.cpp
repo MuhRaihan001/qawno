@@ -41,7 +41,7 @@ const QSet<QString> &pawnControlKeywords() {
     "exit", "sleep", "state", "yield", "defer", "delete", "super", "this",
     "true", "false", "null", "new", "static", "const", "stock", "public",
     "forward", "native", "enum", "class", "interface", "extends", "implements",
-    "virtual", "override", "namespace", "using",
+    "virtual", "override", "async", "await", "namespace", "using",
     "operator", "private", "final", "constructor", "destructor", "hook",
     "timer", "task", "ptask", "inline", "__inline", "decl", "char"
   };
@@ -808,7 +808,7 @@ void PawnIntelligence::parseSourceIntoEntry(const QString &filePath,
           if (afterColon < n && tokens[afterColon].type == PawnTokenType::Identifier) {
             QString rhs = tokens[afterColon].text;
             static const QSet<QString> modernTypes = {
-              "int", "float", "bool", "string", "json", "any", "void"
+              "int", "float", "bool", "string", "json", "any", "void", "Task"
             };
             if (modernTypes.contains(rhs)) {
               // Modern strict type: `new x: int` or `new x: json<owned>`
@@ -873,6 +873,7 @@ void PawnIntelligence::parseSourceIntoEntry(const QString &filePath,
     bool isForward = false;
     bool isStatic = false;
     bool isPrivate = false;
+    bool isAsync = false;
     int scan = i;
 
     while (scan < n && tokens[scan].type == PawnTokenType::Identifier) {
@@ -883,6 +884,7 @@ void PawnIntelligence::parseSourceIntoEntry(const QString &filePath,
       else if (w == "forward") isForward = true;
       else if (w == "static") isStatic = true;
       else if (w == "private") isPrivate = true;
+      else if (w == "async") isAsync = true;
       else if (w == "virtual" || w == "override" || w == "const" || w == "final") { /* qualifier */ }
       else break;
       scan = nextCodeIdx(scan + 1);
@@ -953,7 +955,7 @@ void PawnIntelligence::parseSourceIntoEntry(const QString &filePath,
     }
 
     // Verify this is actually a declaration/definition (followed by '{', ';', or '=' for native alias)
-    bool validDecl = isNative || isForward || isStock || isPublic || isStatic || isPrivate || !currentClass.isEmpty();
+    bool validDecl = isNative || isForward || isStock || isPublic || isStatic || isPrivate || isAsync || !currentClass.isEmpty();
     if (!validDecl && postParen < n && tokens[postParen].type == PawnTokenType::Symbol) {
       if (tokens[postParen].text == "{") {
         validDecl = true;

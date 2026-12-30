@@ -25,6 +25,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QToolTip>
+#include <QWheelEvent>
 
 #include "EditorWidget.h"
 #include "SyntaxHighlighter.h"
@@ -399,6 +400,18 @@ void EditorWidget::mousePressEvent(QMouseEvent *event) {
   QPlainTextEdit::mousePressEvent(event);
 }
 
+void EditorWidget::wheelEvent(QWheelEvent *event) {
+  if (event->modifiers() & Qt::ControlModifier) {
+    int dy = event->angleDelta().y();
+    if (dy != 0) {
+      emit zoomRequested(dy > 0 ? 1 : -1);
+      event->accept();
+      return;
+    }
+  }
+  QPlainTextEdit::wheelEvent(event);
+}
+
 bool EditorWidget::viewportEvent(QEvent *event) {
   if (event->type() == QEvent::ToolTip && hoverProvider_) {
     QHelpEvent *helpEvent = static_cast<QHelpEvent *>(event);
@@ -483,7 +496,7 @@ void EditorWidget::runRealtimeSyntaxCheck() {
   QSet<QString> fileDeclaredSymbols;
   if (!knownSymbols_.isEmpty()) {
     QString fullDoc = toPlainText();
-    static const QRegularExpression declFuncRe("(?:^|[;}\\n])\\s*(?:(?:stock|public|forward|static|native|private|__inline|hook)\\s+)*(?:public:|CMD:|USE_ITEM_CALLBACK:)?\\s*(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)");
+    static const QRegularExpression declFuncRe("(?:^|[;}\\n])\\s*(?:(?:stock|public|forward|static|native|private|async|__inline|hook)\\s+)*(?:public:|CMD:|USE_ITEM_CALLBACK:)?\\s*(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\(([^)\\n]*)\\)");
     QRegularExpressionMatchIterator dfIt = declFuncRe.globalMatch(fullDoc);
     while (dfIt.hasNext()) {
       QRegularExpressionMatch m = dfIt.next();
@@ -536,11 +549,15 @@ void EditorWidget::runRealtimeSyntaxCheck() {
     "public", "forward", "native", "enum", "sizeof", "tagof", "defined", "assert",
     "state", "sleep", "exit", "operator", "char", "true", "false", "null",
     "class", "interface", "extends", "implements", "virtual", "override",
+    "async", "await", "Task",
     "constructor", "destructor", "private", "this", "super",
     "delete", "namespace", "using", "__inline", "__emit", "__addressof", "__nameof",
     "int", "float", "bool", "string", "json", "any", "void", "Float",
     "owned", "borrowed", "mut", "move", "clone", "make", "append", "len", "cap", "copy",
-    "json_push", "json_parse", "json_stringify", "json_type", "readFile", "writeFile",
+    "json_push", "json_parse", "json_stringify", "json_type",
+    "readFile", "writeFile", "readFileAsync", "writeFileAsync",
+    "delay", "task_new", "task_resolved", "task_resolve",
+    "task_reject", "task_is_done", "task_is_ok", "task_error",
     "hook", "CMD", "COMMAND", "YCMD", "task", "ptask", "timer", "defer", "repeat", "stop",
     "inline", "foreign", "global", "remote", "yield", "final", "decl", "sprintf",
     "numargs", "getarg", "setarg", "funcidx", "callremote", "isnull", "EOS",
@@ -673,7 +690,7 @@ void EditorWidget::runRealtimeSyntaxCheck() {
   static const QRegularExpression globalBorrowedRe("^\\s*(?:new|static)\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*\\s*<\\s*borrowed\\b");
   static const QRegularExpression returnBorrowedRe("\\)\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*\\s*<\\s*borrowed\\b");
   static const QRegularExpression classDeclRe("^\\s*class\\s+([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s+extends\\s+([A-Za-z_@][A-Za-z0-9_@]*))?(?:\\s+implements\\s+[A-Za-z_@][A-Za-z0-9_@,\\s]*)?");
-  static const QRegularExpression funcDeclRe("^\\s*(?:(?:stock|public|static|private|virtual|override|__inline)\\s+)*(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\([^)]*\\)(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*))?");
+  static const QRegularExpression funcDeclRe("^\\s*(?:(?:stock|public|static|private|virtual|override|async|__inline)\\s+)*(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\([^)]*\\)(?:\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*))?");
   static const QRegularExpression loopStartRe("^\\s*(?:for|foreach|while|do)\\b");
   static const QRegularExpression switchStartRe("^\\s*switch\\b");
   static const QRegularExpression emptyCtrlSemiRe("^\\s*(?:if|while|for)\\s*\\([^)]*\\)\\s*;\\s*$");
@@ -727,31 +744,38 @@ void EditorWidget::runRealtimeSyntaxCheck() {
       }
 
       if (inStr) {
-        codeOnly.append(c);
         if (escaped) {
+          codeOnly.append(' ');
           escaped = false;
         } else if (c == '\\') {
+          codeOnly.append(' ');
           escaped = true;
         } else if (c == '"') {
+          codeOnly.append(c);
           inStr = false;
+        } else {
+          codeOnly.append(' ');
         }
         continue;
       }
 
       if (inChar) {
-        codeOnly.append(c);
         if (escaped) {
+          codeOnly.append(' ');
           escaped = false;
           ++charBodyLen;
         } else if (c == '\\') {
+          codeOnly.append(' ');
           escaped = true;
         } else if (c == '\'') {
+          codeOnly.append(c);
           if (charBodyLen == 0 && !lineHasDiag && !isPreproc) {
             pushDiag(lineNum, charStartCol, i + 1, false, tr("Empty character literal."));
             lineHasDiag = true;
           }
           inChar = false;
         } else {
+          codeOnly.append(' ');
           ++charBodyLen;
         }
         continue;

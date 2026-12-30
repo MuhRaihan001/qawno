@@ -96,6 +96,7 @@ class EditorWidget: public QPlainTextEdit {
 
  signals:
   void goToDefinitionRequested(const QString &symbol);
+  void zoomRequested(int deltaPoints);
 
  public slots:
   void jumpToLine(long line);
@@ -105,6 +106,7 @@ class EditorWidget: public QPlainTextEdit {
   void resizeEvent(QResizeEvent *event) override;
   void keyPressEvent(QKeyEvent *event) override;
   void mousePressEvent(QMouseEvent *event) override;
+  void wheelEvent(QWheelEvent *event) override;
   bool viewportEvent(QEvent *event) override;
 
  private slots:

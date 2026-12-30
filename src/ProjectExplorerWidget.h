@@ -18,6 +18,7 @@
 
 #include <QFileSystemModel>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QToolButton>
@@ -39,8 +40,12 @@ class ProjectExplorerWidget : public QWidget {
   bool hasOpenFolder() const;
 
   void selectFile(const QString &filePath);
+  void selectRoot();
   void setTheme(AppTheme theme);
   void toggleDarkMode(bool darkMode);
+
+ protected:
+  bool eventFilter(QObject *watched, QEvent *event) override;
 
  public slots:
   void refresh();
@@ -64,6 +69,10 @@ class ProjectExplorerWidget : public QWidget {
   QString targetDirectoryForIndex(const QModelIndex &index) const;
   void createNewFileIn(const QString &dirPath);
   void createNewFolderIn(const QString &dirPath);
+  void showInlineCreate(const QString &dirPath, bool isFolder);
+  void commitInlineCreate();
+  void cancelInlineCreate();
+  void moveItemToDirectory(const QString &srcPath, const QString &destDir);
   void renameItem(const QModelIndex &index);
   void deleteItem(const QModelIndex &index);
   void revealInFileManager(const QString &path);
@@ -86,6 +95,12 @@ class ProjectExplorerWidget : public QWidget {
 
   QTreeView *treeView_;
   QFileSystemModel *model_;
+
+  QWidget *inlineCreateWidget_ = nullptr;
+  QLabel *inlineCreateIcon_ = nullptr;
+  QLineEdit *inlineCreateEdit_ = nullptr;
+  QString inlineCreateDir_;
+  bool inlineCreateIsFolder_ = false;
 
   QString rootPath_;
   AppTheme theme_ = AppTheme::NativeLight;

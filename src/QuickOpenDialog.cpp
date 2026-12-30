@@ -69,7 +69,9 @@ QIcon QuickOpenDialog::iconForFile(const QString &fileName) {
   static QHash<QString, QIcon> cache;
   QString lower = fileName.toLower();
   QString ext = QFileInfo(lower).suffix();
-  QString key = (lower == "readme.md" || lower.startsWith(".git")) ? lower : ext;
+  QString key = (lower == "readme.md" || lower.startsWith(".git") ||
+                 lower == ".env" || lower.startsWith(".env.") ||
+                 lower.endsWith("ignore") || lower.startsWith('.')) ? lower : ext;
   auto it = cache.constFind(key);
   if (it != cache.constEnd()) {
     return it.value();
@@ -106,6 +108,39 @@ QIcon QuickOpenDialog::iconForFile(const QString &fileName) {
     p.setFont(QFont("Consolas", 5, QFont::Bold));
     p.drawText(QRectF(3.2, 2.2, 9.6, 6.0), Qt::AlignCenter, "10");
     p.drawText(QRectF(3.2, 7.6, 9.6, 6.0), Qt::AlignCenter, "01");
+  } else if (lower.startsWith(".git")) {
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(0xF05032));
+    QPolygonF diamond;
+    diamond << QPointF(8.0, 1.5) << QPointF(14.5, 8.0) << QPointF(8.0, 14.5) << QPointF(1.5, 8.0);
+    p.drawPolygon(diamond);
+    p.setPen(QPen(QColor(0x21252B), 1.3, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(6.0, 4.0), QPointF(8.5, 6.5));
+    p.drawLine(QPointF(8.5, 6.5), QPointF(8.5, 11.2));
+    p.drawLine(QPointF(8.5, 6.5), QPointF(11.0, 9.0));
+  } else if (lower == ".env" || lower.startsWith(".env.") || ext == "env") {
+    QColor envColor(0xFBC02D);
+    p.setPen(QPen(envColor, 1.35, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(2.2, 4.2), QPointF(13.8, 4.2));
+    p.drawLine(QPointF(2.2, 8.0), QPointF(13.8, 8.0));
+    p.drawLine(QPointF(2.2, 11.8), QPointF(13.8, 11.8));
+    p.setBrush(envColor);
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(QPointF(5.5, 4.2), 1.6, 1.6);
+    p.drawEllipse(QPointF(10.8, 8.0), 1.6, 1.6);
+    p.drawEllipse(QPointF(6.8, 11.8), 1.6, 1.6);
+  } else if (lower == ".pawnignore" || lower.endsWith("ignore")) {
+    QColor ignColor = (lower == ".pawnignore") ? QColor(0xEF6C00) : QColor(0x90A4AE);
+    p.setPen(QPen(ignColor, 1.5, Qt::SolidLine, Qt::RoundCap));
+    p.drawEllipse(QPointF(8.0, 8.0), 5.4, 5.4);
+    p.drawLine(QPointF(4.3, 4.3), QPointF(11.7, 11.7));
+  } else if (lower.startsWith('.')) {
+    p.setPen(QPen(QColor(0x90A4AE), 1.5, Qt::SolidLine, Qt::RoundCap));
+    p.drawEllipse(QPointF(8.0, 8.0), 3.2, 3.2);
+    p.drawLine(QPointF(8.0, 2.2), QPointF(8.0, 4.0));
+    p.drawLine(QPointF(8.0, 12.0), QPointF(8.0, 13.8));
+    p.drawLine(QPointF(2.2, 8.0), QPointF(4.0, 8.0));
+    p.drawLine(QPointF(12.0, 8.0), QPointF(13.8, 8.0));
   } else if (ext == "json") {
     p.setFont(QFont("Consolas", 9, QFont::Bold));
     p.setPen(QColor(0xFBC02D));
