@@ -106,6 +106,7 @@ class MainWindow: public QMainWindow {
   void on_actionThemeNativeLight_triggered();
   void on_actionThemeNativeDark_triggered();
   void on_actionThemeModern_triggered();
+  void on_actionAutoSave_triggered();
   void on_actionMRU_triggered();
   void on_actionToggleExplorer_triggered();
   void on_actionToggleGit_triggered();
@@ -164,6 +165,7 @@ class MainWindow: public QMainWindow {
   };
 
   void openFolder(const QString& dirPath);
+  void autoSaveModifiedTabs();
   void setupIntelligencePanels();
   void refreshIntelligenceForCurrentFile(bool includeRecursive = false);
   void refreshIncludeGraph();
@@ -284,6 +286,7 @@ class MainWindow: public QMainWindow {
   QPointer<QListWidget> popup_;
   QPointer<QLabel> paramHint_;
   QTimer* codeIndexTimer_ = nullptr;
+  QTimer* autoSaveTimer_ = nullptr;
   QStringList pendingNativeFiles_;
   QString inlineSuggestionFull_;
   bool dotCompletionActive_ = false;

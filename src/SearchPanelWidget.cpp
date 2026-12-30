@@ -13,15 +13,19 @@
 // You should have received a copy of the GNU General Public License
 // along with qawno. If not, see <http://www.gnu.org/licenses/>.
 
+#include <cstring>
+#include <thread>
+
+#include <QCoreApplication>
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QMetaObject>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStyle>
-#include <QTextStream>
 #include <QVBoxLayout>
 
 #include "SearchPanelWidget.h"
@@ -107,7 +111,7 @@ SearchPanelWidget::SearchPanelWidget(QWidget *parent)
 
   resultsTree_->setHeaderHidden(true);
   resultsTree_->setIndentation(14);
-  resultsTree_->setAnimated(true);
+  resultsTree_->setAnimated(false);
   resultsTree_->setFrameShape(QFrame::NoFrame);
   resultsTree_->setUniformRowHeights(true);
 
@@ -120,7 +124,7 @@ SearchPanelWidget::SearchPanelWidget(QWidget *parent)
   mainLayout->addWidget(resultsTree_, 1);
 
   debounceTimer_->setSingleShot(true);
-  debounceTimer_->setInterval(220);
+  debounceTimer_->setInterval(260);
 
   connect(debounceTimer_, &QTimer::timeout, this, &SearchPanelWidget::runSearch);
   connect(searchInput_, &QLineEdit::textChanged, this, &SearchPanelWidget::onSearchTextChanged);
@@ -138,6 +142,15 @@ SearchPanelWidget::SearchPanelWidget(QWidget *parent)
 }
 
 SearchPanelWidget::~SearchPanelWidget() {
+  cancelActiveSearch();
+}
+
+void SearchPanelWidget::cancelActiveSearch() {
+  ++searchGeneration_;
+  if (cancelFlag_) {
+    cancelFlag_->store(true, std::memory_order_relaxed);
+    cancelFlag_.reset();
+  }
 }
 
 void SearchPanelWidget::setRootPath(const QString &path) {
@@ -170,6 +183,7 @@ void SearchPanelWidget::toggleDarkMode(bool darkMode) {
 }
 
 void SearchPanelWidget::clearSearch() {
+  cancelActiveSearch();
   searchInput_->clear();
   resultsTree_->clear();
   summaryLabel_->setText(rootPath_.isEmpty()
@@ -181,131 +195,237 @@ void SearchPanelWidget::onSearchTextChanged() {
   debounceTimer_->start();
 }
 
-bool SearchPanelWidget::isSearchableFile(const QString &filePath) const {
+bool SearchPanelWidget::isSearchableFile(const QString &filePath, qint64 fileSize) {
+  if (fileSize <= 0 || fileSize > 2 * 1024 * 1024) {
+    return false;
+  }
   static const QSet<QString> skipExts = {
     "amx", "exe", "dll", "so", "dylib", "pdb", "obj", "o", "lib", "a",
     "png", "jpg", "jpeg", "gif", "ico", "bmp", "webp", "tga",
-    "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "pch",
+    "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "pch", "pcache",
     "pdf", "mp3", "wav", "ogg", "mp4", "avi", "mkv",
     "ttf", "otf", "woff", "woff2", "db", "sqlite", "sqlite3",
-    "txd", "dff", "col", "img"
+    "txd", "dff", "col", "img", "log"
   };
-  QFileInfo fi(filePath);
-  if (fi.size() > 2 * 1024 * 1024) {
-    return false;
+  int dot = filePath.lastIndexOf('.');
+  if (dot >= 0) {
+    QString ext = filePath.mid(dot + 1).toLower();
+    if (skipExts.contains(ext)) {
+      return false;
+    }
   }
-  return !skipExts.contains(fi.suffix().toLower());
+  return true;
 }
 
 void SearchPanelWidget::runSearch() {
-  resultsTree_->clear();
+  cancelActiveSearch();
 
   QString query = searchInput_->text();
   if (rootPath_.isEmpty()) {
+    resultsTree_->clear();
     summaryLabel_->setText(tr("Open a folder first to search."));
     return;
   }
   if (query.isEmpty()) {
+    resultsTree_->clear();
     summaryLabel_->setText(tr("Type to search in %1").arg(QFileInfo(rootPath_).fileName()));
     return;
   }
 
-  QString pattern = regexButton_->isChecked() ? query : QRegularExpression::escape(query);
-  if (wordButton_->isChecked()) {
-    pattern = "\\b" + pattern + "\\b";
+  bool matchCase = caseButton_->isChecked();
+  bool wholeWord = wordButton_->isChecked();
+  bool useRegex = regexButton_->isChecked();
+  bool needRegex = useRegex || wholeWord;
+
+  QRegularExpression re;
+  if (needRegex) {
+    QString pattern = useRegex ? query : QRegularExpression::escape(query);
+    if (wholeWord) {
+      pattern = "\\b" + pattern + "\\b";
+    }
+    QRegularExpression::PatternOptions opts = matchCase
+      ? QRegularExpression::NoPatternOption
+      : QRegularExpression::CaseInsensitiveOption;
+    re = QRegularExpression(pattern, opts);
+    if (!re.isValid()) {
+      resultsTree_->clear();
+      summaryLabel_->setText(tr("Invalid regex: %1").arg(re.errorString()));
+      return;
+    }
+    re.optimize();
   }
-  QRegularExpression::PatternOptions opts = caseButton_->isChecked()
-    ? QRegularExpression::NoPatternOption
-    : QRegularExpression::CaseInsensitiveOption;
-  QRegularExpression re(pattern, opts);
-  if (!re.isValid()) {
-    summaryLabel_->setText(tr("Invalid regex: %1").arg(re.errorString()));
+
+  summaryLabel_->setText(tr("Searching..."));
+
+  int gen = searchGeneration_;
+  auto cancel = std::make_shared<std::atomic<bool>>(false);
+  cancelFlag_ = cancel;
+
+  QString rootCopy = rootPath_;
+  QPointer<SearchPanelWidget> self(this);
+
+  // Run file traversal and content matching off the UI thread so typing stays 100% responsive.
+  std::thread([self, gen, cancel, rootCopy, query, matchCase, needRegex, re]() {
+    static const QSet<QString> skipDirs = {
+      ".git", ".pawn-cache", "build", "node_modules", ".vs", ".vscode",
+      "logs", "models", "components", "plugins"
+    };
+
+    const int maxMatches = 1000;
+    const Qt::CaseSensitivity cs = matchCase ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const QByteArray queryUtf8 = query.toUtf8();
+    const QByteArray queryLower = queryUtf8.toLower();
+
+    QDir rootDir(rootCopy);
+    QVector<FileResult> results;
+    int totalMatches = 0;
+
+    QStringList dirQueue;
+    dirQueue.append(rootCopy);
+
+    while (!dirQueue.isEmpty() && totalMatches < maxMatches) {
+      if (cancel->load(std::memory_order_relaxed)) {
+        return;
+      }
+
+      QString currentDirPath = dirQueue.takeFirst();
+      QDir dir(currentDirPath);
+      QFileInfoList entries = dir.entryInfoList(
+        QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot | QDir::Readable,
+        QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
+
+      for (const QFileInfo &fi : entries) {
+        if (cancel->load(std::memory_order_relaxed) || totalMatches >= maxMatches) {
+          break;
+        }
+
+        if (fi.isDir()) {
+          if (!skipDirs.contains(fi.fileName().toLower())) {
+            dirQueue.append(fi.absoluteFilePath());
+          }
+          continue;
+        }
+
+        QString absPath = fi.absoluteFilePath();
+        if (!isSearchableFile(absPath, fi.size())) {
+          continue;
+        }
+
+        QFile file(absPath);
+        if (!file.open(QIODevice::ReadOnly)) {
+          continue;
+        }
+
+        QByteArray raw = file.readAll();
+        file.close();
+        if (raw.isEmpty()) {
+          continue;
+        }
+
+        // Quick binary check on first 512 bytes.
+        int checkLen = qMin(raw.size(), 512);
+        if (memchr(raw.constData(), '\0', static_cast<size_t>(checkLen)) != nullptr) {
+          continue;
+        }
+
+        // Fast whole-file pre-filter before splitting lines (skips non-matching files in microseconds!).
+        if (!needRegex) {
+          if (matchCase) {
+            if (raw.indexOf(queryUtf8) == -1) continue;
+          } else {
+            if (raw.toLower().indexOf(queryLower) == -1) continue;
+          }
+        }
+
+        QString content = QString::fromLocal8Bit(raw);
+        if (needRegex && !re.match(content).hasMatch()) {
+          continue;
+        }
+
+        FileResult fileRes;
+        fileRes.filePath = absPath;
+        fileRes.relPath = rootDir.relativeFilePath(absPath);
+        fileRes.fileName = fi.fileName();
+
+        int lineNum = 0;
+        int lineStart = 0;
+        const int contentLen = content.length();
+
+        while (lineStart <= contentLen && totalMatches < maxMatches) {
+          int nl = content.indexOf('\n', lineStart);
+          int lineEnd = (nl == -1) ? contentLen : nl;
+          int trimmedEnd = (lineEnd > lineStart && content[lineEnd - 1] == '\r') ? (lineEnd - 1) : lineEnd;
+          ++lineNum;
+
+          QString line = content.mid(lineStart, trimmedEnd - lineStart);
+          bool matched = needRegex ? re.match(line).hasMatch() : line.contains(query, cs);
+          if (matched) {
+            QString trimmed = line.trimmed();
+            QString snippet = (trimmed.length() > 120) ? (trimmed.left(120) + "...") : trimmed;
+            fileRes.matches.append({ lineNum, snippet, trimmed });
+            ++totalMatches;
+          }
+
+          if (nl == -1) break;
+          lineStart = nl + 1;
+        }
+
+        if (!fileRes.matches.isEmpty()) {
+          results.append(std::move(fileRes));
+        }
+      }
+    }
+
+    if (cancel->load(std::memory_order_relaxed)) {
+      return;
+    }
+
+    bool limitReached = (totalMatches >= maxMatches);
+    QMetaObject::invokeMethod(qApp, [self, gen, results, totalMatches, limitReached]() {
+      if (self) {
+        self->applySearchResults(gen, results, totalMatches, limitReached);
+      }
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
+void SearchPanelWidget::applySearchResults(int generation,
+                                           const QVector<FileResult> &results,
+                                           int totalMatches,
+                                           bool limitReached) {
+  if (generation != searchGeneration_) {
     return;
   }
 
-  static const QSet<QString> skipDirs = {
-    ".git", ".pawn-cache", "build", "node_modules", ".vs", ".vscode"
-  };
+  resultsTree_->setUpdatesEnabled(false);
+  resultsTree_->clear();
 
-  QDir rootDir(rootPath_);
-  int totalMatches = 0;
-  int totalFiles = 0;
-  const int maxMatches = 1000;
+  int totalFiles = results.size();
+  for (int i = 0; i < totalFiles; ++i) {
+    const FileResult &fr = results[i];
+    QTreeWidgetItem *fileItem = new QTreeWidgetItem(resultsTree_);
+    fileItem->setText(0, QString("%1 (%2)").arg(fr.relPath).arg(fr.matches.size()));
+    fileItem->setData(0, Qt::UserRole, fr.filePath);
+    fileItem->setData(0, Qt::UserRole + 1, 0);
+    fileItem->setToolTip(0, fr.relPath);
+    QFont f = fileItem->font(0);
+    f.setBold(true);
+    fileItem->setFont(0, f);
 
-  QStringList dirQueue;
-  dirQueue.append(rootPath_);
-
-  while (!dirQueue.isEmpty() && totalMatches < maxMatches) {
-    QString currentDirPath = dirQueue.takeFirst();
-    QDir dir(currentDirPath);
-    QFileInfoList entries = dir.entryInfoList(
-      QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot | QDir::Readable,
-      QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
-
-    for (const QFileInfo &fi : entries) {
-      if (totalMatches >= maxMatches) break;
-
-      if (fi.isDir()) {
-        if (!skipDirs.contains(fi.fileName().toLower())) {
-          dirQueue.append(fi.absoluteFilePath());
-        }
-        continue;
-      }
-
-      if (!isSearchableFile(fi.absoluteFilePath())) {
-        continue;
-      }
-
-      QFile file(fi.absoluteFilePath());
-      if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        continue;
-      }
-
-      QTreeWidgetItem *fileItem = nullptr;
-      int fileMatches = 0;
-      int lineNum = 0;
-      QTextStream in(&file);
-
-      while (!in.atEnd() && totalMatches < maxMatches) {
-        QString line = in.readLine();
-        ++lineNum;
-        if (re.match(line).hasMatch()) {
-          if (!fileItem) {
-            fileItem = new QTreeWidgetItem(resultsTree_);
-            fileItem->setData(0, Qt::UserRole, fi.absoluteFilePath());
-            fileItem->setData(0, Qt::UserRole + 1, 0);
-            fileItem->setToolTip(0, rootDir.relativeFilePath(fi.absoluteFilePath()));
-            QFont f = fileItem->font(0);
-            f.setBold(true);
-            fileItem->setFont(0, f);
-            ++totalFiles;
-          }
-
-          QString snippet = line.trimmed();
-          if (snippet.length() > 120) {
-            snippet = snippet.left(120) + "...";
-          }
-          QTreeWidgetItem *matchItem = new QTreeWidgetItem(fileItem);
-          matchItem->setText(0, QString("%1: %2").arg(lineNum).arg(snippet));
-          matchItem->setData(0, Qt::UserRole, fi.absoluteFilePath());
-          matchItem->setData(0, Qt::UserRole + 1, lineNum);
-          matchItem->setToolTip(0, QString("%1:%2\n%3").arg(fi.fileName()).arg(lineNum).arg(line.trimmed()));
-
-          ++fileMatches;
-          ++totalMatches;
-        }
-      }
-      file.close();
-
-      if (fileItem) {
-        QString rel = rootDir.relativeFilePath(fi.absoluteFilePath());
-        fileItem->setText(0, QString("%1 (%2)").arg(rel).arg(fileMatches));
-        fileItem->setExpanded(totalFiles <= 12);
-      }
+    for (const MatchItem &m : fr.matches) {
+      QTreeWidgetItem *matchItem = new QTreeWidgetItem(fileItem);
+      matchItem->setText(0, QString("%1: %2").arg(m.lineNumber).arg(m.snippet));
+      matchItem->setData(0, Qt::UserRole, fr.filePath);
+      matchItem->setData(0, Qt::UserRole + 1, m.lineNumber);
+      matchItem->setToolTip(0, QString("%1:%2\n%3").arg(fr.fileName).arg(m.lineNumber).arg(m.fullLine));
     }
+
+    fileItem->setExpanded(i < 12);
   }
 
-  if (totalMatches >= maxMatches) {
+  resultsTree_->setUpdatesEnabled(true);
+
+  if (limitReached) {
     summaryLabel_->setText(tr("%1+ results in %2 files (limit reached)").arg(totalMatches).arg(totalFiles));
   } else {
     summaryLabel_->setText(tr("%1 results in %2 files").arg(totalMatches).arg(totalFiles));

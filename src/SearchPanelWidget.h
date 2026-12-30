@@ -16,11 +16,15 @@
 #ifndef SEARCHPANELWIDGET_H
 #define SEARCHPANELWIDGET_H
 
+#include <atomic>
+#include <memory>
+
 #include <QLabel>
 #include <QLineEdit>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QVector>
 #include <QWidget>
 
 #include "Theme.h"
@@ -29,6 +33,19 @@ class SearchPanelWidget : public QWidget {
   Q_OBJECT
 
  public:
+  struct MatchItem {
+    int lineNumber = 0;
+    QString snippet;
+    QString fullLine;
+  };
+
+  struct FileResult {
+    QString filePath;
+    QString relPath;
+    QString fileName;
+    QVector<MatchItem> matches;
+  };
+
   explicit SearchPanelWidget(QWidget *parent = 0);
   ~SearchPanelWidget() override;
 
@@ -50,7 +67,12 @@ class SearchPanelWidget : public QWidget {
   void onItemDoubleClicked(QTreeWidgetItem *item, int column);
 
  private:
-  bool isSearchableFile(const QString &filePath) const;
+  void cancelActiveSearch();
+  void applySearchResults(int generation,
+                          const QVector<FileResult> &results,
+                          int totalMatches,
+                          bool limitReached);
+  static bool isSearchableFile(const QString &filePath, qint64 fileSize);
 
  private:
   QWidget *headerWidget_;
@@ -71,6 +93,9 @@ class SearchPanelWidget : public QWidget {
   QString rootPath_;
   AppTheme theme_ = AppTheme::NativeLight;
   bool darkMode_ = false;
+
+  int searchGeneration_ = 0;
+  std::shared_ptr<std::atomic<bool>> cancelFlag_;
 };
 
 #endif // SEARCHPANELWIDGET_H

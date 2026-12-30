@@ -421,6 +421,7 @@
     </widget>
     <addaction name="menuFont"/>
     <addaction name="menuTheme"/>
+    <addaction name="actionAutoSave"/>
     <addaction name="actionMRU"/>
     <addaction name="actionToggleExplorer"/>
     <addaction name="actionToggleGit"/>
@@ -863,6 +864,17 @@
    </property>
    <property name="toolTip">
     <string>Using ctrl+tab switches to the most recently used (MRU) tab, not in order.</string>
+   </property>
+  </action>
+  <action name="actionAutoSave">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Auto Save</string>
+   </property>
+   <property name="toolTip">
+    <string>Automatically save modified files after a short delay or when switching tabs</string>
    </property>
   </action>
   <action name="actionToggleExplorer">

@@ -93,6 +93,9 @@ MainWindow::MainWindow(QWidget *parent)
   bool useMRU = settings.value("MRU", false).toBool();
   ui_->actionMRU->setChecked(useMRU);
 
+  bool useAutoSave = settings.value("AutoSave", false).toBool();
+  ui_->actionAutoSave->setChecked(useAutoSave);
+
   applyTheme(currentTheme_);
 
   resize(settings.value("WindowSize", QSize(800, 600)).toSize());
@@ -495,6 +498,9 @@ void MainWindow::currentChanged(int index) {
   }
   updateTitle();
   if (!initializing_) {
+    if (ui_->actionAutoSave->isChecked()) {
+      autoSaveModifiedTabs();
+    }
     refreshIntelligenceForCurrentFile(false);
   }
 }
@@ -2232,8 +2238,11 @@ void MainWindow::startWord() {
 
 void MainWindow::on_editor_textChanged() {
   updateTitle();
-  if (!initializing_ && intelligenceTimer_) {
-    intelligenceTimer_->start();
+  if (!initializing_) {
+    if (intelligenceTimer_) intelligenceTimer_->start();
+    if (ui_->actionAutoSave->isChecked() && autoSaveTimer_) {
+      autoSaveTimer_->start();
+    }
   }
 
   // Called when the current text changes, every time.  We may need to debounce this a little bit
@@ -3674,6 +3683,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
       break;
     }
     break;
+  case QEvent::ApplicationDeactivate:
+    if (!initializing_ && ui_->actionAutoSave->isChecked()) {
+      autoSaveModifiedTabs();
+    }
+    break;
   }
   // Pass it on.
   return QMainWindow::eventFilter(watched, event);
@@ -4755,6 +4769,12 @@ void MainWindow::setupIntelligencePanels() {
   connect(codeIndexTimer_, &QTimer::timeout,
           this, &MainWindow::rebuildCodeIndex);
 
+  autoSaveTimer_ = new QTimer(this);
+  autoSaveTimer_->setSingleShot(true);
+  autoSaveTimer_->setInterval(1200);
+  connect(autoSaveTimer_, &QTimer::timeout,
+          this, &MainWindow::autoSaveModifiedTabs);
+
   // 2. Add Symbol Outline & Include Dependencies buttons to the Activity Bar.
   auto makeActBtn = [this](const QString& tip) -> QToolButton* {
     QToolButton* btn = new QToolButton(ui_->activityBar);
@@ -5100,6 +5120,7 @@ void MainWindow::on_actionCommandPalette_triggered() {
   addAction("Settings", ui_->actionServer);
   addAction("Settings", ui_->actionEditorFont);
   addAction("Settings", ui_->actionOutputFont);
+  addAction("Settings", ui_->actionAutoSave);
   addAction("Settings", ui_->actionMRU);
 
   addAction("Edit", ui_->actionComment);
@@ -5143,5 +5164,44 @@ void MainWindow::onNativeContextMenu(const QPoint& pos) {
     itemDoubleClicked(item);
   } else if (chosen == gotoAct) {
     goToDefinitionForSymbol(item->text().trimmed());
+  }
+}
+
+void MainWindow::on_actionAutoSave_triggered() {
+  bool enabled = ui_->actionAutoSave->isChecked();
+  QSettings settings;
+  settings.setValue("AutoSave", enabled);
+  statusBar()->showMessage(enabled ? tr("Auto Save enabled.") : tr("Auto Save disabled."), 2500);
+  if (enabled) {
+    autoSaveModifiedTabs();
+  }
+}
+
+void MainWindow::autoSaveModifiedTabs() {
+  if (initializing_) {
+    return;
+  }
+  bool anySaved = false;
+  int count = qMin(editors_.count(), fileNames_.count());
+  for (int i = 0; i < count; ++i) {
+    EditorWidget* ed = editors_[i];
+    if (!ed || fileNames_[i].isEmpty() || !ed->document()->isModified()) {
+      continue;
+    }
+    QFile file(fileNames_[i]);
+    if (file.open(QIODevice::WriteOnly)) {
+      QTextStream out(&file);
+      out.setCodec(QTextCodec::codecForName("Windows-1251"));
+      out << ed->toPlainText();
+      file.close();
+      ed->document()->setModified(false);
+      if (i < ui_->tabWidget->count()) {
+        ui_->tabWidget->setTabText(i, QFileInfo(fileNames_[i]).fileName());
+      }
+      anySaved = true;
+    }
+  }
+  if (anySaved) {
+    updateTitle();
   }
 }
