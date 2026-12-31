@@ -509,7 +509,7 @@ void EditorWidget::runRealtimeSyntaxCheck() {
         fileDeclaredSymbols.insert(pIt.next().captured(1));
       }
     }
-    static const QRegularExpression declVarRe("\\b(?:new|static|const|class|interface|namespace|enum)\\s+(?:\\[\\]\\s*)?(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)");
+    static const QRegularExpression declVarRe("\\b(?:(?:new|static|stock|const|class|interface|namespace|enum)\\s+)+(?:\\[\\]\\s*)?(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)");
     QRegularExpressionMatchIterator dvIt = declVarRe.globalMatch(fullDoc);
     while (dvIt.hasNext()) {
       fileDeclaredSymbols.insert(dvIt.next().captured(1));
@@ -697,8 +697,8 @@ void EditorWidget::runRealtimeSyntaxCheck() {
   static const QRegularExpression assignInIfRe("^\\s*(?:else\\s+)?(?:if|while)\\s*\\(([^)]*)\\)");
   static const QRegularExpression singleEqRe("(^|[^=!<>+\\-*/%&|^])=([^=])");
   static const QRegularExpression jsOpRe("(===|!==|&&&|\\|\\|\\|)");
-  static const QRegularExpression typedVarDeclRe("^\\s*(?:new|static|const)\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*<([^>]*)>)?(?:\\s*=\\s*([^;]+))?");
-  static const QRegularExpression simpleVarDeclRe("^\\s*new\\s+(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\b");
+  static const QRegularExpression typedVarDeclRe("^\\s*(?:(?:new|static|stock|const)\\s+)+([A-Za-z_@][A-Za-z0-9_@]*)\\s*:\\s*([A-Za-z_@][A-Za-z0-9_@]*)(?:\\s*<([^>]*)>)?(?:\\s*=\\s*([^;]+))?");
+  static const QRegularExpression simpleVarDeclRe("^\\s*(?:(?:new|static|stock|const)\\s+)+(?:[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*)?([A-Za-z_@][A-Za-z0-9_@]*)\\b");
   static const QRegularExpression classFieldOwnRe("^\\s*(?:public\\s+|private\\s+|const\\s+)?[A-Za-z_@][A-Za-z0-9_@]*\\s*:\\s*[A-Za-z_@][A-Za-z0-9_@]*\\s*<\\s*(owned|borrowed)\\b");
   static const QRegularExpression moveCallRe("\\bmove\\s*\\(\\s*([A-Za-z_@][A-Za-z0-9_@]*)\\s*\\)");
   static const QRegularExpression deleteStmtRe("^\\s*delete\\s+([A-Za-z_@][A-Za-z0-9_@]*)\\s*;");
@@ -1047,14 +1047,16 @@ void EditorWidget::runRealtimeSyntaxCheck() {
         QString ownSpec = tvM.captured(3).trimmed();
         QString rhs = tvM.captured(4).trimmed();
 
-        if (scopes.size() > 1 && scopes.last().declaredVars.contains(varName) && !lineHasDiag) {
-          pushDiag(lineNum, tvM.capturedStart(1), tvM.capturedEnd(1), false,
-                   tr("error 021: symbol already defined: '%1'.").arg(varName));
-          lineHasDiag = true;
+        if (!builtinKeywordsAndLang.contains(varName)) {
+          if (scopes.size() > 1 && scopes.last().declaredVars.contains(varName) && !lineHasDiag) {
+            pushDiag(lineNum, tvM.capturedStart(1), tvM.capturedEnd(1), false,
+                     tr("error 021: symbol already defined: '%1'.").arg(varName));
+            lineHasDiag = true;
+          }
+          scopes.last().declaredVars.insert(varName);
+          scopes.last().varTypes.insert(varName, declaredType);
+          clearMovedOrDeleted(varName);
         }
-        scopes.last().declaredVars.insert(varName);
-        scopes.last().varTypes.insert(varName, declaredType);
-        clearMovedOrDeleted(varName);
 
         if (ownSpec.contains("borrowed") && ownSpec.contains("const")) {
           scopes.last().constBorrowedVars.insert(varName);
@@ -1083,12 +1085,14 @@ void EditorWidget::runRealtimeSyntaxCheck() {
           // skip
         } else if (svM.hasMatch() && !trimmedCode.contains(',') && !trimmedCode.contains('[')) {
           QString varName = svM.captured(1);
-          if (scopes.last().declaredVars.contains(varName) && !lineHasDiag) {
-            pushDiag(lineNum, svM.capturedStart(1), svM.capturedEnd(1), false,
-                     tr("error 021: symbol already defined: '%1'.").arg(varName));
-            lineHasDiag = true;
+          if (!builtinKeywordsAndLang.contains(varName)) {
+            if (scopes.last().declaredVars.contains(varName) && !lineHasDiag) {
+              pushDiag(lineNum, svM.capturedStart(1), svM.capturedEnd(1), false,
+                       tr("error 021: symbol already defined: '%1'.").arg(varName));
+              lineHasDiag = true;
+            }
+            scopes.last().declaredVars.insert(varName);
           }
-          scopes.last().declaredVars.insert(varName);
         }
       }
 
